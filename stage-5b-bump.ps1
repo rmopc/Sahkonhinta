@@ -68,7 +68,7 @@ Add-Edit $xaml '<ContentPage Title="HINNAT" ' `
               'HINNAT page (L131): MAUI 10 ContentPage is edge-to-edge by default (H11 §2)'
 Add-Edit $xaml '<ContentPage Title="ASETUKSET" ' `
               '<ContentPage Title="ASETUKSET" SafeAreaEdges="Container" ' 1 `
-              'ASETUKSET page (L332): same (H11 §2)'
+              'ASETUKSET page (L335): same (H11 §2)'
 Add-Edit $pageCs 'await DisplayAlert(' 'await DisplayAlertAsync(' 2 `
               'bare calls, L99 + L104: DisplayAlert is [Obsolete] at 10.0.130 and DisplayAlertAsync'
 Add-Edit $pageCs '.DisplayAlert(' '.DisplayAlertAsync(' 2 `

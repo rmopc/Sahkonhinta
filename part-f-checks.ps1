@@ -48,6 +48,9 @@ function Write-Head([string]$text) {
 
 function Invoke-Adb([string[]]$adbg) {
     # adb prints most of its diagnostics on stderr; merge so the report reads top to bottom.
+    # `adb logcat` etc. block forever when no device is attached, so stop asking once probe 0
+    # has established that the phone is not there. Explicitly $false only - unset means "try".
+    if ($script:HasDevice -eq $false) { return }
     & $adb @adbg 2>&1 | ForEach-Object { $_.ToString() }
 }
 
@@ -67,6 +70,39 @@ function Find-Tool([string]$name, [string]$override) {
     return $null
 }
 
+# Static, repo-side, runs with no phone attached. Guards the H22 pins: MAUI defaults
+# Grid.ColumnSpacing and StackLayout.Spacing to 0 where Xamarin.Forms used 6, so the migrated
+# page states those five values explicitly. If they go missing (a "cleanup" edit, a re-merge) the
+# on-device comparison in probe 6 silently starts comparing different layouts.
+Write-Head 'S. Repo-side: the H22 spacing pins in SahkoSpot\MainPage.xaml'
+$xaml = Join-Path $PSScriptRoot 'SahkoSpot\MainPage.xaml'
+if (Test-Path -LiteralPath $xaml) {
+    $lines = Get-Content -LiteralPath $xaml
+    $pins = @()
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match 'ColumnSpacing="6"' -or $lines[$i] -match '<StackLayout Spacing="6">') {
+            $pins += ('  L{0}: {1}' -f ($i + 1), $lines[$i].Trim())
+        }
+    }
+    $pins | ForEach-Object { Write-Host $_ }
+    if ($pins.Count -eq 5) {
+        Write-Host '  OK: 5 pinned containers (4 Grid.ColumnSpacing + 1 StackLayout.Spacing)' -ForegroundColor Green
+    } else {
+        Write-Host "  CHECK: expected 5 pinned lines (H22), found $($pins.Count) - IMPLEMENTATION.md H22 lists the sites" -ForegroundColor Yellow
+    }
+    $anchor = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match 'x:Name="priceListFrame"') { $anchor = $i; break }
+    }
+    if ($anchor -ge 0 -and ($anchor + 1) -lt $lines.Count -and $lines[$anchor + 1] -match '<StackLayout Spacing="6">') {
+        Write-Host '  OK: the price-list StackLayout keeps Spacing="6"' -ForegroundColor Green
+    } else {
+        Write-Host '  CHECK: the line after priceListFrame is not a StackLayout pinned to Spacing="6"' -ForegroundColor Yellow
+    }
+} else {
+    Write-Host "  skipped: $xaml not found - run the script from the repository root" -ForegroundColor Yellow
+}
+
 $adb  = Find-Tool 'adb'  $Adb
 $aapt = Find-Tool 'aapt' $Aapt
 if (-not $adb) {
@@ -77,10 +113,17 @@ if (-not $adb) {
 Write-Head '0. Tooling + device'
 Write-Host "adb    : $adb"
 Write-Host "aapt   : $(if ($aapt) { $aapt } else { 'NOT FOUND - manifest dump skipped' })"
-Invoke-Adb @('devices', '-l')
+$devLines = & $adb devices -l 2>&1 | ForEach-Object { $_.ToString() }
+$devLines | ForEach-Object { Write-Host $_ }
+$script:HasDevice = [bool]($devLines | Where-Object { $_ -match '^(emulator-|[A-Za-z0-9._:-]+)\s+(device|unauthorized|offline)\b' })
 $sdk = (Invoke-Adb @('shell', 'getprop', 'ro.build.version.sdk') | Select-Object -Last 1)
 $rel = (Invoke-Adb @('shell', 'getprop', 'ro.build.version.release') | Select-Object -Last 1)
 Write-Host "device : SDK $sdk (Android $rel)"
+if (-not $script:HasDevice) {
+    Write-Host ''
+    Write-Host '  NO DEVICE ATTACHED - probes 1-6 need the phone (USB debugging on). Attach it and re-run.' -ForegroundColor Yellow
+    Write-Host '  Probe S above ran anyway, and -Apk <path> still works without a phone.' -ForegroundColor Yellow
+}
 
 Write-Head '1. Is the package installed, and with which identity? (Part F: versionCode 2)'
 $pkg = Invoke-Adb @('shell', 'dumpsys', 'package', $Package)
@@ -224,8 +267,8 @@ Write-Host '    no output above = no font-loading failure logged (H13: the legac
 Write-Head "5b. Expected warnings in the VS build output (read-only check; no MSBuild here)"
 Write-Host '    Build > Clean Solution, then Build > Build Solution. Open View > Error List and set the'
 Write-Host '    dropdown to "Build" (not "IntelliSense"), warnings included. Expect exactly this:'
-Write-Host '      CS0618 x 11  MainPage.xaml: the 11 <Frame> elements (L150, 169, 199, 221, 266, 277,'
-Write-Host '                   287, 309, 342, 364, 370). Frame is already [Obsolete] in MAUI 9.'
+Write-Host '      CS0618 x 11  MainPage.xaml: the 11 <Frame> elements (L150, 172, 202, 224, 269, 280,'
+Write-Host '                   290, 312, 345, 367, 373). Frame is already [Obsolete] in MAUI 9.'
 Write-Host '                   Expect 12 if <Style TargetType="Frame"> at L89 is counted as well.'
 Write-Host '      CS0618 x 4   Application.MainPage: the write in App.xaml.cs L18, the reads at'
 Write-Host '                   MainPage.xaml.cs L355 + L362 (alerts) and L416 (Aurora chart width).'
