@@ -82,15 +82,18 @@
 		     deleted in Stage 1 and the legacy native drawables live in
 		     Platforms\Android\Resources\drawable (picked up as AndroidResource by the SDK glob).
 
-		     Verified against the installed SDK: with SingleProject=true,
-		     Microsoft.Maui.Controls.SingleProject.Before.targets L10 sets EnableDefaultAndroidItems
-		     to false (so the Android SDK's own Resources glob is off) and L39-42 set
-		     MonoAndroidResourcePrefix to Platforms\Android\Resources; Microsoft.Maui.Controls.Globs.props
-		     L44-55 then globs that folder ONE level deep:
-		       */*.xml, */*.axml, */*.png, */*.jpg, */*.gif, font/*.t[tf]c, raw/*
-		     Every file moved in Stage 3 sits at exactly that depth, so no <AndroidResource> item is
-		     needed - and adding a ** glob would duplicate the SDK's items. If a resource is ever put
-		     two folders deep (or is a file type not in that list), it needs an explicit item. -->
+		     Verified against the installed SDK/MAUI 9.0.111 (read from the installed files, not from
+		     memory): with SingleProject=true, Microsoft.Maui.Controls.SingleProject.Before.targets L10
+		     sets EnableDefaultAndroidItems to false - that switches off the Android SDK's own glob in
+		     Sdk\AutoImport.props L30-39 - and L11 + L41 make MonoAndroidResourcePrefix =
+		     Platforms\Android\Resources. L40 of the same file also points AndroidManifest at
+		     Platforms\Android\AndroidManifest.xml, which is why that file needs no item here.
+		     Microsoft.Maui.Controls.Globs.props L44-53 then globs that folder ONE level deep:
+		       */*.xml, */*.axml, */*.png, */*.jpg, */*.gif, font/*.ttf|otf|ttc, raw/*
+		     Not in that list: .webp (the Android SDK's own list has it, MAUI's does not) and anything
+		     two folders deep. All 22 files moved in Stage 3 were tested against these patterns and all
+		     22 match, so no <AndroidResource> item is needed here - and adding a ** glob would only
+		     duplicate the SDK's items. A resource placed deeper, or a .webp, needs an explicit item. -->
 
 		<!-- Fonts: the six files copied from the legacy shared project's Fonts\ folder
 		     (SpaceGrotesk-Medium/SemiBold/Bold + Inter-Regular/SemiBold/Bold). They are
