@@ -208,7 +208,10 @@ if ($aapt) {
             ForEach-Object { "    " + $_.Line.Trim() }
         Write-Host '  expected: exactly ACCESS_NETWORK_STATE, INTERNET, RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS;'
         Write-Host '            receiver com.sahkonhinta.widget.PriceWidgetProvider with meta-data appwidget-provider;'
-        Write-Host '            application android:theme=@style/MainTheme, label=SähköSpot.Android'
+        Write-Host '            application android:theme=@style/MainTheme, label=SähköSpot.Android;'
+        Write-Host '            package=com.companyname.s_hk_hinta_app versionCode=2 versionName=1.1 minSdk=31 targetSdk=35.'
+        Write-Host "            The legacy manifest's targetSdkVersion was 34, so 35 here is the one identity number"
+        Write-Host '            that is SUPPOSED to have moved; anything else in this block that moved is a finding.'
     }
 }
 
@@ -217,6 +220,24 @@ Invoke-Adb @('logcat', '-d', '-s', 'Mono', 'MonoDroid', 'Graphics', 'Microsoft.M
     Select-String -Pattern 'Unable to load font|Font.*not found|Failed to find font' |
     ForEach-Object { "    " + $_.Line }
 Write-Host '    no output above = no font-loading failure logged (H13: the legacy app DID fail these, so "no output" is a real change)'
+
+Write-Head "5b. Expected warnings in the VS build output (read-only check; no MSBuild here)"
+Write-Host '    Build > Clean Solution, then Build > Build Solution. Open View > Error List and set the'
+Write-Host '    dropdown to "Build" (not "IntelliSense"), warnings included. Expect exactly this:'
+Write-Host '      CS0618 x 11  MainPage.xaml: the 11 <Frame> elements (L150, 169, 199, 221, 266, 277,'
+Write-Host '                   287, 309, 342, 364, 370). Frame is already [Obsolete] in MAUI 9.'
+Write-Host '                   Expect 12 if <Style TargetType="Frame"> at L89 is counted as well.'
+Write-Host '      CS0618 x 4   Application.MainPage: the write in App.xaml.cs L18, the reads at'
+Write-Host '                   MainPage.xaml.cs L355 + L362 (alerts) and L416 (Aurora chart width).'
+Write-Host '                   In a MAUI 9 Debug build the last two may be absent; all four appear on'
+Write-Host '                   MAUI 10, where DisplayAlert itself is also [Obsolete] (H20).'
+Write-Host '      none         CS0602 / CS8602 possible-null-dereference. Nullable is disabled in'
+Write-Host '                   SahkoSpot.csproj (L29) and no file re-enables it, which is why H20'
+Write-Host '                   records the Application.Current.MainPage null-dereference as theoretical.'
+Write-Host '      CS0618 x 2   ListView: only after Stage 5b. ListView is NOT obsolete in MAUI 9.0.111.'
+Write-Host '    Anything else, or Frame/ListView silenced by NoWarn, means the build is not the one the'
+Write-Host '    plan describes (H14: no NoWarn 0618, and no Frame/Border or ListView/CollectionView'
+Write-Host '    conversion before the Part F parity check).'
 
 if ($Trigger) {
     Write-Head '6. Write-mode probes (you asked for these with -Trigger)'
