@@ -7,9 +7,12 @@
 	  Toolchain reality on this machine (checked 2026-12-04): Visual Studio 17.14.37906.3 with
 	  .NET SDK 9.0.321 and the maui-windows 9.0.111 / android 35.0.78 workloads. The highest
 	  installable MAUI band is therefore MAUI 9 / API 35, so the TFM is net9.0-android35.0 and
-	  not the net10.0-android the plan names. Moving to MAUI 10 is this one line plus the
-	  ".NET Multi-platform App UI development" workload at band 10.x (Visual Studio Installer);
-	  nothing else in this project is expected to change for that bump.
+	  not the net10.0-android the plan names. Moving to MAUI 10 starts with this one line plus the
+	  ".NET Multi-platform App UI development" workload at band 10.x (Visual Studio Installer) and
+	  platforms;android-36 + build-tools;36.0.0 — but it is NOT only that line: MAUI 10 changes
+	  edge-to-edge handling and makes ListView obsolete. See IMPLEMENTATION.md Part H, H11, before
+	  bumping. MAUI 9 left Microsoft support on 2026-11-10 and 9.0.111 (2025-12-08) is its last patch,
+	  so this band is a way-station for UI parity, not a shipping target.
 	-->
 	<PropertyGroup>
 		<TargetFramework>net9.0-android35.0</TargetFramework>
@@ -57,7 +60,9 @@
 		     follows the TFM band (API 35) because .NET for Android ignores a hand-written
 		     android:targetSdkVersion (finding F5). MAUI 9 opts out of the Android 15
 		     edge-to-edge enforcement by default (maui_edgetoedge_optout="true" in
-		     Maui.MainTheme.Base), so targetSdk 35 does not by itself re-lay-out the UI. -->
+		     Maui.MainTheme.Base), so targetSdk 35 does not by itself re-lay-out the UI.
+		     That opt-out does not exist at API 36 and MAUI 10 goes edge-to-edge in code
+		     instead — see IMPLEMENTATION.md H11 before raising these numbers. -->
 		<SupportedOSPlatformVersion>31.0</SupportedOSPlatformVersion>
 		<TargetPlatformVersion>35.0</TargetPlatformVersion>
 	</PropertyGroup>

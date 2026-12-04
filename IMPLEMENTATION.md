@@ -91,6 +91,8 @@ Whatever we pick, Stage 1's USER CHECK must include reading the build output for
 
 That only applies to a window whose theme derives from `Maui.MainTheme` — which is exactly what `MainTheme`/`MainTheme.NoActionBar`/`Maui.SplashTheme` do (F13). So targetSdk 35 keeps the legacy layout metrics, and Stage 5b's edge-to-edge work is one theme item (`<item name="maui_edgetoedge_optout">false</item>` to opt back in, or keep `true` while it stays legal) plus re-checking the status/nav-bar colours.
 
+> **Corrected by H11 (2026-12-04):** that sentence is only true while the TFM stays at API 35 **and** the framework is MAUI 9. At MAUI 10 the framework calls `WindowCompat.SetDecorFitsSystemWindows(false)` itself, and at targetSdk 36 the Android platform ignores `windowOptOutEdgeToEdgeEnforcement` entirely. Stage 5b's edge-to-edge work is therefore *not* one theme item — see Part H, H11 §2.
+
 ### F6 ⚠️ The culture instruction in the plan is self-contradicting, and the fix changes visible output
 
 `MainActivity.SetLocale()` (lines 47–56) only sets the culture **of the UI thread**. Today the widget worker, the notification and the status-bar icon run on WorkManager threads, where `CurrentCulture` is not fi-FI. So:
@@ -469,7 +471,7 @@ Commit: `stage-3: move the widget, notification and WorkManager layer into the M
 - ✏️ **Culture (D2 settled + F19):** set `fi-FI` in `MauiProgram.CreateMauiApp()` on the UI thread (`CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = new CultureInfo("fi-FI")`) — that is the earliest point that is still *before* `App`/`MainPage` are constructed, because MAUI builds the app inside `MauiAppCompatActivity.OnCreate`. Keep `MainActivity.SetLocale()` but move it **before** `base.OnCreate(savedInstanceState)`. Do **not** use `DefaultThreadCurrentCulture` and do not put it in `MainApplication`: that would re-culture the WorkManager worker and change the widget's number formatting (F6) — a visible change to a widget the user already has placed.
 - ✏️ `MainActivity.cs`: keep the POST_NOTIFICATIONS request (request code 1001, `Build.VERSION.SdkInt >= Tiramisu` guard) as-is; add a comment about why we don't switch to MAUI's `Permissions` API (behaviour parity, and Stage 1's diagnostic page already proves the grant reads correctly through `Permissions.CheckStatusAsync<Permissions.PostNotifications>()`).
 - ➖ Nothing else. **Only if** the widget vanished after an upgrade install (i.e. the ACW name changed and the manifest now carries a `crc64…` class), pin it: add `[Register("com.sahkonhinta.widget.PriceWidgetProvider", DoNotGenerateAcw = true)]` on `PriceWidgetProvider`. The old manifest comment says the receiver was already moved off a generated name, so this should be unnecessary — that is the whole point of checking the merged manifest (Part F) before reaching for it.
-- ✅ Edge-to-edge needs no handling here: D1 landed on `targetSdk` 35 and MAUI 9 already sets `android:windowOptOutEdgeToEdgeEnforcement` to true on `Maui.MainTheme` (see F5). Re-check it at Stage 5b when the TFM goes to `net10.0-android36.0`.
+- ✅ Edge-to-edge needs no handling here: D1 landed on `targetSdk` 35 and MAUI 9 already sets `android:windowOptOutEdgeToEdgeEnforcement` to true on `Maui.MainTheme` (see F5). Re-check it at Stage 5b when the TFM goes to `net10.0-android36.0` — **H11 §2 supersedes the "just a theme item" expectation written in F5.**
 
 Commit: `stage-4: preserve fi-FI UI-thread culture and the notification-permission flow`.
 
@@ -491,6 +493,18 @@ Commit(s): `fix(maui): restore bottom tab bar` / `refactor(maui): replace obsole
 **As executed (2026-12-04):** item 1 needs no code (H9 + F30). Item 2 is a device check. Items 3 and 4 stay deliberately undone (F31). What Stage 5 *did* change is the two APIs that would have stopped the port compiling at all: `Rectangle` → `Rect` and `new Color(c.R, c.G, c.B, a)` → `c.WithAlpha(a)` (F28), plus the `SettingsStore` comments that repeated the wrong storage type (F29). So Stage 5 is code-fidelity work, and the visual pass (fonts, spacing, colours, tab strip) is still yours on the device.
 
 **USER CHECK:** side-by-side against the still-installed Play build: header spacing, card corners/borders, list row heights, chart bar width/spacing, tab bar position and colours, entry field look.
+
+### Stage 5b — MAUI 10 / API 36 bump (**not started: this machine cannot install the 10 band**)
+
+A release blocker, not an improvement: Google Play's target-API ladder moved to **API 35 from 2025-08-31** and to **API 36 from 2026-08-31**, so an API 35 build can stay installed but can no longer be updated on Play. .NET 9 is out of support as of today. Full findings and the reasoning: **Part H, H11**. Order of operations:
+
+1. Developer installs: the .NET 10 SDK + 10-band `maui`/`android` workloads through the Visual Studio Installer, and `sdkmanager "platforms;android-36" "build-tools;36.0.0"`. Without the platform, the build fails as `XA5207`; without the workloads, `dotnet workload install maui` fails here with `NETDL001`/`NU1303`.
+2. Change **only** `<TargetFramework>net10.0-android36.0</TargetFramework>` (and, if VS asks, `<TargetPlatformVersion>36.0</TargetPlatformVersion>`) plus the `Xamarin.AndroidX.Work.Runtime` line (2.12.0 targets `net10.0-android36.0` only, F-table above). Nothing else.
+3. Compile, and paste the warning list: expect `CS0618` on the two `ListView`s, which become `[Obsolete]` only in MAUI 10 (H11 §4). Decide there: port to `CollectionView`, or `<NoWarn>CS0618</NoWarn>` with a comment.
+4. Re-run Part F steps 1-7 on the same device — `versionCode 2`, the merged theme, the receiver class name, both prefs files and their element types (H11 §5: the `double`-as-string storage is unchanged in 10.0.130, so the continuity guarantee holds).
+5. Then the Stage 5b-only UI pass: edge-to-edge / safe area (H11 §2 — MAUI 10 calls `WindowCompat.SetDecorFitsSystemWindows(false)` itself and the `windowOptOutEdgeToEdgeEnforcement` theme route is gone from its resources), status-bar legibility over the aurora gradient, the chart's bottom edge, the bottom tab bar clear of the gesture pill, and the widget's `RemoteViews` on Android 16. `ListView`→`CollectionView` and `Frame`→`Border` become worth doing at this point.
+
+Commit: `stage-5b: bump to net10.0-android36.0 (MAUI 10)`.
 
 ### Stage 6 — Release build
 
@@ -652,7 +666,7 @@ The VS update installed the .NET 9 band, and MAUI 10 cannot be installed on this
 - **Google Play has required target API 36 for new apps and for updates since 2026-08-31** (extension requests closed 2026-11-01). Targeting API 35 keeps an *existing* listing *available*, but you cannot ship an **update** with it. So the MAUI 10 / API 36 step is not a later nice-to-have — it is a **release blocker** for the update path this migration exists for (see `CLAUDE.md`: Play console work is out of scope, but the build must be *capable* of it). ⚠️ *Unverified in this session*: the web was unreachable while Stage 1 was written, so the date comes from the research pass, not from a live read of the Play policy page. Before you act on it, confirm it in the Play Console ("Target API level" notice for your app) — that page is authoritative and specific to your release.*
 - **.NET 8 and .NET 9 are both past their support end by now (late 2026)** and .NET 10 is the current LTS; the exact dates were not verifiable offline, so check [the .NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) if you need to quote them. The practical point stands either way: MAUI 9 is a migration *through*, not *to*.
 
-Recommended new row in the plan: **Stage 5b — MAUI 10 / API 36 bump** (TFM line + workloads + platforms, then re-run the Stage 1 and Stage 3 device checks, and look at edge-to-edge on Android 16 for the widget's `RemoteViews`).
+Recommended new row in the plan: **Stage 5b — MAUI 10 / API 36 bump** (TFM line + workloads + platforms, then re-run the Stage 1 and Stage 3 device checks, and look at edge-to-edge on Android 16 for the widget's `RemoteViews`). **As of H11 this row is known to be understated: the bump also changes the framework's window/safe-area handling and turns `ListView` into an obsolete API. Follow H11's order of operations, not this sentence.**
 
 ### H4 D1–D7 as taken during Stage 1
 
@@ -782,3 +796,26 @@ xmlns:android="clr-namespace:Microsoft.Maui.Controls.PlatformConfiguration.Andro
 **Stage 5 as committed:** the `Rect`/`WithAlpha` fixes in `MainPage.xaml.cs` plus the corrected `SettingsStore` comments (F29) and these notes. No `Frame`/`ListView` conversion, no Shell, no palette de-duplication (items 3-4).
 
 **Next is Stage 5b, and it is still blocked on this machine:** the 10-band workloads come from the VS Installer (GUI/UAC), and `sdkmanager "platforms;android-36" "build-tools;36.0.0"` needs the same. Until both land, `net10.0-android36.0` cannot build here (H2, H9), and per H3 no Play update can ship without it.
+
+### H11 Stage 5b pre-flight (2026-12-04): what the MAUI 10 bump really changes
+
+Read from the dotnet/maui sources at tags `9.0.111` and `10.0.130`, the MAUI 9.0.111 Android aar (`res/values/styles.xml`, `res/values-v35/styles.xml`) and developer.android.com / learn.microsoft.com. No build, no TFM change. **The plan's one-line description of Stage 5b (Part D2) is wrong: two things change that touch this app.**
+
+**1. The toolchain, not the code, is the blocker.** `net10.0-android36.0` needs (a) the .NET 10 SDK plus 10-band `maui`/`android` workloads — only the Visual Studio Installer can add those to VS 17.14; `dotnet workload install maui` fails here with `NETDL001` (HTTP 403) and `NU1303`, and `dotnet new maui -f net10.0` with `NU1103`, because no 10-band workload manifest is installed — and (b) `sdkmanager "platforms;android-36" "build-tools;36.0.0"`: the SDK here has platforms 31–35 and build-tools 32.0.0/35.0.0, and a missing platform surfaces as `XA5207`. (b) also needs `ANDROID_HOME`/`JAVA_HOME` set, which they are not in a plain shell. JDK 17.0.14 serves both bands.
+
+**2. Edge-to-edge behaviour changes twice over, and this is a UI-parity risk for the Aurora screens.**
+- MAUI 9.0.111 never touches window decor in `MauiAppCompatActivity.OnCreate`; the opt-out is a *resource*: the Core aar's `res/values-v35/styles.xml` sets `android:windowOptOutEdgeToEdgeEnforcement` to `?attr/maui_edgetoedge_optout`, and `Maui.MainTheme.Base` sets that attr `true`. That is why our `MainTheme` → `Maui.MainTheme.NoActionBar` chain (Stage 3) still lays out like Xamarin.Forms at targetSdk 35.
+- MAUI 10.0.130's `MauiAppCompatActivity.OnCreate` calls **`WindowCompat.SetDecorFitsSystemWindows(Window, false)`** unconditionally right after `base.OnCreate` — MAUI 10 opts *into* edge-to-edge at every TFM — and the 10.0.130 Core resources have **no `values-v35` folder** at all (only the `maui_edgetoedge_optout` attr remains, in `values/attr.xml` and `Maui.MainTheme.Base`).
+- Independently, Android 16 disables `windowOptOutEdgeToEdgeEnforcement` for apps targeting API 36, so the MAUI 9 chain would be inert at Stage 5b anyway.
+- Consequence to check on the device after the bump: the HINNAT page content and the bottom tab bar can be laid out under the status bar and the gesture pill. MAUI 10's supported answer is `Page.SafeAreaEdges` (default `All`, which pads); `SafeAreaEdges="None"` reproduces the old look and is not wanted. Add to the Stage 5b device check: status-bar legibility over the aurora gradient, the chart's bottom edge, and the tab bar clear of the gesture pill.
+
+**3. `MainActivity.SetTheme(Resource.Style.MainTheme)` interacts with a new MAUI 10 switch.** In 10.0.130 the host picks `Resource.Style.Maui_Material3_Theme_NoActionBar` or `Maui_MainTheme_NoActionBar` from `RuntimeFeature.IsMaterial3Enabled`; our `SetTheme` override replaces that choice. `IsMaterial3EnabledByDefault` is `false` in 9.0.111 and 10.0.130, so keep Material 3 off for pixel parity, and if it is ever enabled, do it through the runtime-config switch, not by re-parenting `MainTheme`.
+
+**4. New CS0618 warnings arrive with 10.** `ListView` gains `[Obsolete("ListView is deprecated. Please use CollectionView instead.")]` in 10.0.130 (`src/Controls/src/Core/ListView/ListView.cs` L19) — it is *not* obsolete in 9.0.111 (F31). So the deferred Stage 5 items 3/4 (`Frame`→`Border`, `ListView`→`CollectionView`) surface at Stage 5b whether or not they are done. Decide explicitly then: port them, or `<NoWarn>CS0618</NoWarn>` with a comment. Do not let it look like a build break.
+
+**5. What does *not* change** (checked at 10.0.130):
+- `Preferences`: same `PreferenceManager.GetDefaultSharedPreferences(...)`, same `PutString(key, Convert.ToString(value, CultureInfo.InvariantCulture))` for a `double`, same `GetString` + `double.TryParse(…, InvariantCulture)` read (that file's `PutFloat` is the `float` overload). **F29's continuity conclusion holds after the bump.**
+- `PlatformConfiguration.AndroidSpecific.TabbedPage.ToolbarPlacement` is still present and not obsolete → `android:TabbedPage.ToolbarPlacement="Bottom"` survives (F30 stays true at 10).
+- `MainTheme`, `MainTheme.Base`, `MainTheme.NoActionBar`, `AppTheme`, `AppTheme.NoActionBar` all still exist in the 10.0.130 Core `styles.xml` as aliases of the `Maui.MainTheme*` styles, so the Stage 3 re-parenting stays valid.
+
+**6. The dates that make Stage 5b mandatory (checked 2026-12-04).** Target API 35 was the Play bar until **2025-08-31**; target API 36 has been required for new apps and updates since **2026-08-31** (extension requests closed 2026-11-01). .NET 9 support ended **2026-11-10** and `9.0.111` (2025-12-08) is the last MAUI 9 patch; MAUI 10 GA was 2025-11-11 with `10.0.130` current (2025-12-02), and .NET 10 LTS runs to 2028-11-14. VS 2022 17.12+ builds `net10.0-android` with the non-fatal `Net10NotCompatibleWithVS17` warning; VS 2026 is the supported IDE. **The MAUI 9 build in this repo is a parity harness, not a shippable artifact.**

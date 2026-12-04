@@ -20,8 +20,14 @@ Migration runs on branch `maui-migration`. `master` keeps the last working Xamar
 ## Where the migration stands
 
 - Stage 0 (branch) and Stage 1 (MAUI scaffold + solution wiring) are committed.
-- Stages 2–4 are next and run on **MAUI 9 / targetSdk 35**, because that is what this machine can build. The **MAUI 10 / API 36 bump is its own stage** (planned as Stage 5b) and is a **release blocker**, not an optional improvement — see the Play note below.
-- The MAUI 10 upgrade is one line in `SahkoSpot/SahkoSpot.csproj`: `<TargetFramework>net10.0-android36.0</TargetFramework>`, plus the workload/platform installs.
+- Stages 2, 3, 4 and 5 are committed too (`stage-2` … `stage-5`). What is left is the on-device
+  verification (Part F), then Stage 6 (Release/Play parity) and Stage 7 (legacy removal).
+- Everything through Stage 5 runs on **MAUI 9 / targetSdk 35**, because that is what this machine can
+  build. The **MAUI 10 / API 36 bump is its own stage** (Stage 5b) and is a **release blocker**, not an
+  optional improvement — see the Play note below and IMPLEMENTATION.md **H11**.
+- The MAUI 10 upgrade is *not* only `<TargetFramework>net10.0-android36.0</TargetFramework>` in
+  `SahkoSpot/SahkoSpot.csproj` plus the workload/platform installs: MAUI 10 changes the window /
+  safe-area handling and makes `ListView` obsolete. Read H11 before touching the TFM.
 
 ## Hard ground rules
 
@@ -67,6 +73,7 @@ and hand-writing `package`/`versionCode` in the manifest is an error (F5/XA4211)
 - **Google Play has required target API 36 for new apps and updates since 2026-08-31** (extension requests closed 2026-11-01). Targeting API 35 keeps an existing listing *available* but you cannot publish an *update* with it — so the MAUI 10 / API 36 step must land before Stage 6 (Release/Play).
 - **.NET 8 and .NET 9 both went EOL 2026-11-10**; .NET 10 LTS runs to 2028-11-14.
 - VS 2022 17.12+ can build `net10.0-android` with a non-fatal `Net10NotCompatibleWithVS17` warning, but VS 2026 is the supported IDE for MAUI 10.
+- Two MAUI 10 behaviour changes that are **not** the TFM line (source-checked at dotnet/maui tags `9.0.111` and `10.0.130`; full record in IMPLEMENTATION.md H11): MAUI 10's `MauiAppCompatActivity.OnCreate` calls `WindowCompat.SetDecorFitsSystemWindows(Window, false)` unconditionally and its Core resources have **no `values-v35` folder at all**, so the MAUI 9 `windowOptOutEdgeToEdgeEnforcement` theme route is gone — the Aurora layout can sit under the status bar / gesture pill at 10, and the answer is `Page.SafeAreaEdges`, not a theme item. And `ListView` gains `[Obsolete]` in 10.0.130 (it has none in 9.0.111), so the two `ListView`s in `MainPage.xaml` start warning CS0618 after the bump. What does **not** change: `Preferences` still writes a `double` as an `InvariantCulture` string in `PreferenceManager.GetDefaultSharedPreferences()`, so settings continuity survives the bump.
 
 ## File-tool note (corrected 2026-12-04)
 
