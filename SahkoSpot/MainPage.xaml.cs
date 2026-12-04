@@ -1,109 +1,651 @@
-﻿namespace Sahkonhinta_App;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+// Stage 2 (Xamarin.Forms -> .NET MAUI): `using Xamarin.Forms;` and
+// `using Xamarin.Essentials;` are removed. MAUI supplies these namespaces as implicit
+// global usings (Microsoft.Maui.Controls for the page types, Microsoft.Maui.Graphics for
+// Color, Microsoft.Maui.Storage for Preferences, Microsoft.Maui.ApplicationModel for
+// AppInfo - see Microsoft.Maui.Controls.Globs.props), so nothing is added here. If a
+// future file needs them explicitly, write them out; do not re-add the Xamarin ones.
+using Newtonsoft.Json;
+using System.Net.Http;
+using Newtonsoft.Json.Linq;
+using System.Collections.ObjectModel;
+using System.Threading.Tasks;
+using System.Text.RegularExpressions;
+using Sahkonhinta_App.Services;
 
-/// <summary>
-/// Stage 1 scaffold page. It exists only so the new project runs on a device and reports the
-/// identity/continuity facts the Stage 1 USER CHECK asks for (IMPLEMENTATION.md Part D + F1/F2).
-/// Stage 2 replaces it with the migrated HINNAT/ASETUKSET TabbedPage.
-/// </summary>
-public partial class MainPage : ContentPage
+namespace Sahkonhinta_App
 {
-	public MainPage()
-	{
-		InitializeComponent();
+    public partial class MainPage : TabbedPage
+    {
+        DateTime today = DateTime.Today;
 
-		PackageLabel.Text = "package: " + AppInfo.Current.PackageName;
-		VersionLabel.Text = $"versionName {AppInfo.Current.VersionString} / versionCode {AppInfo.Current.Build}";
-		PlatformLabel.Text = $"{DeviceInfo.Name} / Android {DeviceInfo.VersionString} (API {ApiLevel()})";
-		SdkLabel.Text = $"minSdk {MinSdk()} / targetSdk {TargetSdk()}";
-		PermissionLabel.Text = "POST_NOTIFICATIONS: " + NotificationGrant();
-		TaxLabel.Text = DescribeSetting("TaxPercentage");
-		ProvisionLabel.Text = DescribeSetting("SpotProvision");
+        // Haetaan oikea aikavyöhyke, käytetään listaamaan vuorokauden tunteja alempana
+        TimeZoneInfo localTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Helsinki");
 
-		// The raw-SharedPreferences half of the page is what makes F1 decidable on screen: it
-		// lists the keys of the very same file MAUI's Preferences API reads, and probes which
-		// native Android type each value was written as.
-		ShowRawPreferences();
-	}
+        double taxPercentage;
+        double spotProvision;
+        DayPriceData todayData = null;
+        DayPriceData tomorrowData = null;
+        bool isChartVisible = false;
+        bool isShowingTomorrow = false;
+        bool isShowingFifteenMinutes = false; // Toggle for 15-minute vs hourly view
+        dynamic currentPriceDataToday = null;
+        dynamic currentPriceDataTomorrow = null;
 
-	/// <summary>
-	/// Reads a legacy Xamarin.Essentials setting through MAUI's Preferences API.
-	/// F1: both stacks call PreferenceManager.GetDefaultSharedPreferences(), so an upgrade
-	/// install should show the values the Play build saved, unchanged.
-	/// </summary>
-	static string DescribeSetting(string key)
-	{
-		if (!Preferences.ContainsKey(key))
-			return key + ": not present in the default SharedPreferences file";
+        public MainPage()
+        {           
+            InitializeComponent();
 
-		var value = Preferences.Get(key, double.NaN);
-		return double.IsNaN(value)
-			? key + ": present but not a number"
-			: key + ": " + value.ToString();
-	}
+            // Ladataan veroprosentti
+            // Stage 2: Xamarin.Essentials.Preferences -> SettingsStore, the single
+            // reader/writer for the two settings keys (see Services/SettingsStore.cs).
+            // The defaults stay at the call sites, exactly as before (F8).
+            if (SettingsStore.ContainsKey(SettingsStore.TaxKey))
+            {
+                taxPercentage = SettingsStore.Get(SettingsStore.TaxKey, 1.10);
+            }
+            else
+            {
+                // Asetetaan oletus-veroprosentti, mikäli sitä ei ole tallennettu tai jos se on tyhjä
+                taxPercentage = 1.0;
+            }
 
-#if ANDROID
-	static string ApiLevel()
-	{
-		// Fully qualified: Microsoft.Maui.ApplicationModel (a MAUI implicit using) also has a
-		// "Build" type, so a bare Build.VERSION would be ambiguous.
-		return ((int)Android.OS.Build.VERSION.SdkInt).ToString();
-	}
+            //Ladataan spot-provisio
+            if (SettingsStore.ContainsKey(SettingsStore.ProvisionKey))
+            {
+                spotProvision = SettingsStore.Get(SettingsStore.ProvisionKey, 0.0);
+            }
+            else
+            {
+                //Asetetaan oletus-spot-provisio, mikäli sitä ei ole tallennettu tai jos se on tyhjä
+                spotProvision = 0.0;
+            }
 
-	static string MinSdk() => Android.App.Application.Context.ApplicationInfo.MinSdkVersion;
+            //Asetetaan spot-provision syöttökenttään placeholder-arvo, joka on sama kuin aiemmin syötetty arvo
+            spotInputField.Placeholder = spotProvision.ToString("0.00");
 
-	static string TargetSdk() => Android.App.Application.Context.ApplicationInfo.TargetSdkVersion.ToString();
+            UpdateTaxLabel();
+            statusField.IsVisible = false;
 
-	static string NotificationGrant()
-	{
-		var grant = Android.App.Application.Context.CheckSelfPermission(Android.Manifest.Permission.PostNotifications);
-		return grant == Android.Content.PM.Permission.Granted ? "granted" : "not granted (" + grant + ")";
-	}
+            // Delay the data fetch to happen after page is displayed
+            // Stage 2: Xamarin.Forms.Device.BeginInvokeOnMainThread -> the page's
+            // dispatcher (MAUI's IDispatcher, guaranteed non-null on a Page).
+            Dispatcher.Dispatch(async () => {
+                await Task.Delay(100); // Small delay to ensure UI is ready
+                await FetchJsonDataAsync();
+            });
+        }
 
-	static void ShowRawPreferences()
-	{
-		var raw = Android.Content.SharedPreferenceManager.GetDefaultSharedPreferences(Android.App.Application.Context);
+        async Task FetchJsonDataAsync(bool forceRefresh = false)
+        {
+            try
+            {
+                // Use the caching service to get price data
+                (todayData, tomorrowData) = await PriceDataService.GetPriceDataAsync(forceRefresh);
 
-		PrefsFileLabel.Text = "prefs file: " + raw.Name;
+                if (todayData != null && todayData.Prices != null && todayData.Prices.Any())
+                {
+                    UpdateUIWithData();
+                }
+                else
+                {
+                    await DisplayAlert("Virhe datassa", "Hintatietoja ei voitu hakea.", "OK");
+                }
+            }
+            catch (Exception e)
+            {
+                await DisplayAlert("Virhe", e.Message, "OK");
+            }
+        }
 
-		var sb = new System.Text.StringBuilder();
-		sb.AppendLine("raw keys in that file:");
-		foreach (var entry in raw.All)
-			sb.AppendLine($"  {entry.Key} = {entry.Value}   {ProbeNativeType(raw, entry.Key)}");
+        void UpdateUIWithData()
+        {
+            if (todayData == null || todayData.Prices == null || !todayData.Prices.Any())
+                return;
 
-		RawPrefsLabel.Text = sb.ToString();
-	}
+            var nowLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, localTimeZone);
 
-	/// <summary>
-	/// SharedPreferences keeps one untyped slot per key and the type is decided by the getter
-	/// that reads it. Xamarin.Essentials 1.7.x stored a double with PutFloat, so GetFloat must
-	/// succeed and GetLong/GetString must be the ones that throw. If MAUI 9 writes a different
-	/// native type instead, the values the Play build wrote are no longer readable as numbers
-	/// and SettingsStore has to migrate them (finding F1).
-	/// </summary>
-	static string ProbeNativeType(Android.Content.ISharedPreferences prefs, string key)
-	{
-		var found = new System.Collections.Generic.List<string>();
+            ///////////////////////////////////////////////////
+            /////           TODAY'S PRICES (FULL 24H)       /////
+            //////////////////////////////////////////////////
 
-		try { if (!float.IsNaN(prefs.GetFloat(key, float.NaN))) found.Add("float"); } catch (Java.Lang.ClassCastException) { }
-		try { if (prefs.GetLong(key, -1L) >= 0) found.Add("long"); } catch (Java.Lang.ClassCastException) { }
-		try { if (prefs.GetInt(key, -1) >= 0) found.Add("int"); } catch (Java.Lang.ClassCastException) { }
-		try { if (prefs.GetBoolean(key, false)) found.Add("boolean"); } catch (Java.Lang.ClassCastException) { }
-		try { if (prefs.GetString(key, null) != null) found.Add("string"); } catch (Java.Lang.ClassCastException) { }
+            // Select price list based on interval toggle (hourly average or 15-minute)
+            var todayPrices = isShowingFifteenMinutes
+                ? todayData.FifteenMinutePrices ?? todayData.HourlyPrices
+                : todayData.HourlyPrices ?? todayData.FifteenMinutePrices;
 
-		return found.Count == 0 ? "(no value readable)" : "[" + string.Join(" ", found) + "]";
-	}
-#else
-	static string ApiLevel() => "?";
+            // Calculate statistics
+            var dailyMax = todayPrices.Max(x => x.value);
+            var dailyMin = todayPrices.Min(x => x.value);
+            var dailyAvg = todayPrices.Average(x => x.value);
 
-	static string MinSdk() => "?";
+            highPrice.Text = $"{(dailyMax / 10 * taxPercentage + spotProvision):F} c/kWh";
+            lowPrice.Text = $"{(dailyMin / 10 * taxPercentage + spotProvision):F} c/kWh";
+            avgPrice.Text = $"{(dailyAvg / 10 * taxPercentage + spotProvision):F} c/kWh";
 
-	static string TargetSdk() => "?";
+            // Find current price
+            Services.Price currentPrice = null;
+            if (isShowingFifteenMinutes)
+            {
+                // For 15-minute intervals, find the closest time slot
+                currentPrice = todayPrices
+                    .OrderBy(x => Math.Abs((TimeZoneInfo.ConvertTimeFromUtc(x.date, localTimeZone) - nowLocal).TotalMinutes))
+                    .FirstOrDefault();
+            }
+            else
+            {
+                // For hourly averages, find the current hour
+                var currentHour = nowLocal.Hour;
+                currentPrice = todayPrices.FirstOrDefault(x =>
+                    TimeZoneInfo.ConvertTimeFromUtc(x.date, localTimeZone).Hour == currentHour);
+            }
 
-	static string NotificationGrant() => "Android only";
+            if (currentPrice != null)
+            {
+                priceFieldNow.Text = $"{(currentPrice.value / 10 * taxPercentage + spotProvision):F} c/kWh";
+            }
+            else
+            {
+                priceFieldNow.Text = "- c/kWh";
+            }
 
-	static void ShowRawPreferences()
-	{
-		PrefsFileLabel.Text = "raw SharedPreferences: Android only";
-	}
-#endif
+            // Tercile bounds of the day's displayed prices drive the semantic colors
+            var displayedToday = todayPrices
+                .Select(x => x.value / 10 * taxPercentage + spotProvision)
+                .OrderBy(v => v)
+                .ToList();
+            var (lowBoundToday, midBoundToday) = GetTercileBounds(displayedToday);
+
+            // Prepare display data with converted timezone and applied tax
+            var rowsToday = todayPrices.Select(x =>
+            {
+                var displayValue = x.value / 10 * taxPercentage + spotProvision;
+                return new
+                {
+                    date = TimeZoneInfo.ConvertTimeFromUtc(x.date, localTimeZone),
+                    value = displayValue,
+                    color = GetPriceColor(displayValue, lowBoundToday, midBoundToday)
+                };
+            }).OrderBy(x => x.date).ToList();
+
+            priceListView.ItemsSource = rowsToday;
+            currentPriceDataToday = rowsToday;
+
+            ///////////////////////////////////////////////////
+            /////           TOMORROW'S PRICES (FULL 24H)    /////
+            //////////////////////////////////////////////////
+
+            // Only show tomorrow's data if we have more than 4 full hours (not just midnight hour)
+            if (tomorrowData != null && tomorrowData.HourlyPrices?.Count > 4)
+            {
+                pricesTomorrowButton.IsEnabled = true;
+
+                // Select price list based on interval toggle (hourly average or 15-minute)
+                var tomorrowPrices = isShowingFifteenMinutes
+                    ? tomorrowData.FifteenMinutePrices ?? tomorrowData.HourlyPrices
+                    : tomorrowData.HourlyPrices ?? tomorrowData.FifteenMinutePrices;
+
+                // Calculate tomorrow's statistics
+                var dailyMaxTomorrow = tomorrowPrices.Max(x => x.value);
+                var dailyMinTomorrow = tomorrowPrices.Min(x => x.value);
+                var dailyAvgTomorrow = tomorrowPrices.Average(x => x.value);
+
+                highPriceTomorrow.Text = $"{(dailyMaxTomorrow / 10 * taxPercentage + spotProvision):F} c/kWh";
+                lowPriceTomorrow.Text = $"{(dailyMinTomorrow / 10 * taxPercentage + spotProvision):F} c/kWh";
+                avgPriceTomorrow.Text = $"{(dailyAvgTomorrow / 10 * taxPercentage + spotProvision):F} c/kWh";
+
+                // Tercile bounds for tomorrow's displayed prices
+                var displayedTomorrow = tomorrowPrices
+                    .Select(x => x.value / 10 * taxPercentage + spotProvision)
+                    .OrderBy(v => v)
+                    .ToList();
+                var (lowBoundTomorrow, midBoundTomorrow) = GetTercileBounds(displayedTomorrow);
+
+                // Prepare display data
+                var rowsTomorrow = tomorrowPrices.Select(x =>
+                {
+                    var displayValue = x.value / 10 * taxPercentage + spotProvision;
+                    return new
+                    {
+                        date = TimeZoneInfo.ConvertTimeFromUtc(x.date, localTimeZone),
+                        value = displayValue,
+                        color = GetPriceColor(displayValue, lowBoundTomorrow, midBoundTomorrow)
+                    };
+                }).OrderBy(x => x.date).ToList();
+
+                priceListViewTomorrow.ItemsSource = rowsTomorrow;
+                currentPriceDataTomorrow = rowsTomorrow;
+
+                // Always show tomorrow's stats container when data is available
+                tomorrowAvgStack.IsVisible = true;
+                countedPricesTomorrow.IsVisible = true;
+            }
+            else
+            {
+                pricesTomorrowButton.IsEnabled = false;
+                tomorrowAvgStack.IsVisible = false;
+                countedPricesTomorrow.IsVisible = false;
+            }
+
+            // Draw chart if visible
+            if (isChartVisible && currentPriceDataToday != null)
+            {
+                DrawChart(isShowingTomorrow && currentPriceDataTomorrow != null ? currentPriceDataTomorrow : currentPriceDataToday);
+            }
+        }
+
+        private void pricesTomorrowButton_Clicked(object sender, EventArgs e)
+        {            
+            isShowingTomorrow = true;
+            priceFieldLabel.Text = "HINNAT HUOMENNA";
+
+            // Hide today's data
+            priceListView.IsVisible = false;
+            
+            // Show tomorrow's data
+            priceListViewTomorrow.IsVisible = true;
+            tomorrowAvgStack.IsVisible = true;
+            countedPricesTomorrow.IsVisible = true;
+
+            // Update button styles
+            pricesTodayButton.Style = (Style)Resources["SecondaryButtonStyle"];
+            pricesTomorrowButton.Style = (Style)Resources["ModernButtonStyle"];
+
+            // Update chart if visible
+            if (isChartVisible)
+            {
+                UpdateUIWithData();
+            }
+        }
+
+        private void pricesTodayButton_Clicked(object sender, EventArgs e)
+        {
+            isShowingTomorrow = false;
+            priceFieldLabel.Text = "HINNAT TÄNÄÄN";
+
+            // Show today's data
+            priceListView.IsVisible = true;
+
+            // Hide tomorrow's price list (but keep stats container visible if data exists)
+            priceListViewTomorrow.IsVisible = false;
+
+            // Update button styles
+            pricesTodayButton.Style = (Style)Resources["ModernButtonStyle"];
+            pricesTomorrowButton.Style = (Style)Resources["SecondaryButtonStyle"];
+
+            // Update chart if visible
+            if (isChartVisible)
+            {
+                UpdateUIWithData();
+            }
+        }
+
+        private void reloadButton_Clicked(object sender, EventArgs e)
+        {
+            priceFieldNow.Text = "Päivitetään...";
+            //priceFieldToday.Text = "";
+            FetchJsonDataAsync(forceRefresh: true);
+        }
+
+        private Task Wait()
+        {
+            return Task.Delay(500);
+        }
+
+        private void UpdateTaxLabel()
+        {
+            if (spotProvision != 0)
+            {
+                taxLabel.Text = "Kaikki hinnat alv " + (taxPercentage - 1) * 100 + "%, sis. spot-provision " + spotProvision + " c/kWh";
+            }
+            else
+            {
+                taxLabel.Text = "Kaikki hinnat alv " + (taxPercentage - 1) * 100 + "%";
+            }
+        }
+
+        private async void tax_Clicked(object sender, EventArgs e)
+        {
+            Button button = (Button)sender;
+            string buttonText = button.Text;
+            settingsStatus.IsVisible = true;
+
+            tax00.IsEnabled = true;
+            tax10.IsEnabled = true;
+            tax24.IsEnabled = true;
+            button.IsEnabled = false;
+
+            if (buttonText == "0%")
+            {
+                taxPercentage = 1;
+            }
+            else if (buttonText == "10%")
+            {
+                taxPercentage = 1.10;
+            }
+            else if (buttonText == "25,5%")
+            {
+                taxPercentage = 1.255;
+            }
+
+            // Tallennetaan asetettu veroprosentti, jotta se säilyy vaikka sovellus suljetaan 
+            SettingsStore.Set(SettingsStore.TaxKey, taxPercentage);
+
+            UpdateUIWithData();
+            await Wait();
+            settingsStatus.IsVisible = false;
+            UpdateTaxLabel();
+            CurrentPage = Children.First(x => x.Title == "HINNAT");
+        }
+
+        private async void OnEntryUnfocused(object sender, FocusEventArgs e)
+        {
+            settingsStatus.IsVisible = true;
+            double parsedValue;
+            if (!double.TryParse(((Entry)sender).Text, out parsedValue))
+            {
+                ((Entry)sender).Text = "";
+                await Application.Current.MainPage.DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
+            }
+            else
+            {
+                if (!Regex.IsMatch(((Entry)sender).Text, @"[0-9]+(\.[0-9]*)?$"))
+                {
+                    ((Entry)sender).Text = "";
+                    await Application.Current.MainPage.DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
+                }
+                else
+                {
+                    spotProvision = double.Parse(((Entry)sender).Text);
+
+                    // Tallennetaan asetettu spot-provisio, jotta se säilyy vaikka sovellus suljetaan 
+                    SettingsStore.Set(SettingsStore.ProvisionKey, spotProvision);
+
+                    UpdateUIWithData();
+                    await Wait();
+                    settingsStatus.IsVisible = false;
+                    UpdateTaxLabel();
+                    CurrentPage = Children.First(x => x.Title == "HINNAT");
+                }
+            }
+        }
+
+        private void toggleChartButton_Clicked(object sender, EventArgs e)
+        {
+            isChartVisible = !isChartVisible;
+            chartFrame.IsVisible = isChartVisible;
+            toggleChartButton.Text = isChartVisible ? "Piilota kaavio" : "Näytä kaavio";
+
+            if (isChartVisible)
+            {
+                UpdateUIWithData();
+            }
+        }
+
+        private void toggleIntervalButton_Clicked(object sender, EventArgs e)
+        {
+            isShowingFifteenMinutes = !isShowingFifteenMinutes;
+            toggleIntervalButton.Text = isShowingFifteenMinutes ? "Näytä tuntihinnat" : "Näytä 15 min hinnat";
+
+            // Refresh the UI with the new interval selection
+            UpdateUIWithData();
+        }
+
+        private void DrawChart(dynamic priceData)
+        {
+            chartContainer.Children.Clear();
+
+            var priceList = new List<dynamic>(priceData);
+            if (priceList.Count == 0) return;
+
+            double maxPrice = priceList.Max(p => (double)p.value);
+            double minPrice = priceList.Min(p => (double)p.value);
+            double priceRange = maxPrice - minPrice;
+            if (priceRange == 0) priceRange = 1;
+
+            // Get actual container width, with a reasonable fallback
+            double chartWidth = chartContainer.Width > 0 && chartContainer.Width < 10000
+                ? chartContainer.Width
+                : (Application.Current.MainPage?.Width ?? 360) - 70; // Account for frame margins/padding
+
+            // Ensure we have a reasonable width
+            if (chartWidth <= 0 || chartWidth > 10000)
+            {
+                chartWidth = 320;
+            }
+
+            double chartHeight = chartContainer.Height > 0 ? chartContainer.Height : chartContainer.HeightRequest;
+            if (chartHeight <= 0)
+            {
+                chartHeight = 220;
+            }
+
+            const double axisLabelWidth = 40;
+            const double rightPadding = 8;
+            const double topPadding = 20;
+            const double bottomPadding = 32;
+
+            // Calculate drawable area - MUST stay within container bounds
+            double drawableWidth = chartWidth - axisLabelWidth - rightPadding;
+            double drawableHeight = chartHeight - topPadding - bottomPadding;
+
+            // Calculate bar dimensions
+            double slotWidth = drawableWidth / priceList.Count;
+            double barWidth = Math.Max(2, Math.Min(slotWidth * 0.75, 18));
+            double slotPadding = slotWidth - barWidth;
+            double chartStartX = axisLabelWidth;
+
+            // Aurora dark theme (dark-only)
+            Color primaryTextColor = Color.FromHex("#E6EBFF");
+            Color secondaryTextColor = Color.FromHex("#8FA0C9");
+            Color axisTickColor = Color.FromHex("#9FB0D8");
+            Color axisLineColor = Color.FromHex("#949FD8");
+
+            // Tercile bounds drive the semantic bar colors (mint/amber/rose)
+            var sortedChartValues = priceList.Select(p => (double)p.value).OrderBy(v => v).ToList();
+            var (chartLowBound, chartMidBound) = GetTercileBounds(sortedChartValues);
+
+            // Horizontal guides (max / mid / min) - ensure they don't exceed drawable width
+            AddHorizontalGuide(topPadding, drawableWidth, axisLineColor, 1, 0.18);
+            AddHorizontalGuide(topPadding + drawableHeight / 2, drawableWidth, axisLineColor, 0.8, 0.12);
+            AddHorizontalGuide(topPadding + drawableHeight, drawableWidth, axisLineColor, 1, 0.18);
+
+            // Price scale labels on the left
+            AddYAxisLabel(maxPrice, new Rectangle(0, topPadding - 10, axisLabelWidth - 4, 16));
+            AddYAxisLabel((maxPrice + minPrice) / 2, new Rectangle(0, topPadding + drawableHeight / 2 - 8, axisLabelWidth - 4, 16));
+            AddYAxisLabel(minPrice, new Rectangle(0, topPadding + drawableHeight - 10, axisLabelWidth - 4, 16));
+
+            for (int i = 0; i < priceList.Count; i++)
+            {
+                double price = (double)priceList[i].value;
+                double normalized = (price - minPrice) / priceRange;
+                double barHeight = Math.Max(3, normalized * drawableHeight);
+
+                Color barColor = GetPriceColor(price, chartLowBound, chartMidBound);
+                double slotOffset = chartStartX + i * slotWidth + slotPadding / 2;
+
+                // Ensure bar doesn't exceed container bounds
+                if (slotOffset + barWidth > chartWidth)
+                {
+                    barWidth = Math.Max(2, chartWidth - slotOffset - rightPadding);
+                }
+
+                // Glass treatment: translucent fill + luminous top edge in the category color
+                var bar = new BoxView
+                {
+                    Color = new Color(barColor.R, barColor.G, barColor.B, 0.28),
+                    WidthRequest = barWidth,
+                    HeightRequest = barHeight,
+                    CornerRadius = 2
+                };
+
+                AbsoluteLayout.SetLayoutBounds(bar, new Rectangle(
+                    slotOffset,
+                    topPadding + drawableHeight - barHeight,
+                    barWidth,
+                    barHeight));
+                AbsoluteLayout.SetLayoutFlags(bar, AbsoluteLayoutFlags.None);
+                chartContainer.Children.Add(bar);
+
+                var barEdge = new BoxView
+                {
+                    Color = new Color(barColor.R, barColor.G, barColor.B, 0.85),
+                    WidthRequest = barWidth,
+                    HeightRequest = 2,
+                    CornerRadius = 1
+                };
+
+                AbsoluteLayout.SetLayoutBounds(barEdge, new Rectangle(
+                    slotOffset,
+                    topPadding + drawableHeight - barHeight,
+                    barWidth,
+                    2));
+                AbsoluteLayout.SetLayoutFlags(barEdge, AbsoluteLayoutFlags.None);
+                chartContainer.Children.Add(barEdge);
+
+                // Show price label above taller bars
+                if (barHeight >= 18 && slotWidth >= 12)
+                {
+                    double priceFont = slotWidth >= 16 ? 9 : 8;
+                    var priceLabel = new Label
+                    {
+                        Text = $"{price:0.0}",
+                        FontSize = priceFont,
+                        HorizontalTextAlignment = TextAlignment.Center,
+                        TextColor = primaryTextColor,
+                        FontAttributes = FontAttributes.Bold
+                    };
+
+                    AbsoluteLayout.SetLayoutBounds(priceLabel, new Rectangle(
+                        slotOffset,
+                        topPadding + drawableHeight - barHeight - 14,
+                        barWidth,
+                        12));
+                    AbsoluteLayout.SetLayoutFlags(priceLabel, AbsoluteLayoutFlags.None);
+                    chartContainer.Children.Add(priceLabel);
+                }
+
+                // Time labels at bottom
+                DateTime itemTime = (DateTime)priceList[i].date;
+                string timeText = string.Empty;
+
+                // For 15-minute intervals, show time in HH:mm format for selected entries
+                // For hourly intervals, show hour only
+                if (priceList.Count > 50) // 15-minute intervals (96 entries)
+                {
+                    // Show labels every 2 or 4 hours depending on space
+                    if (slotWidth >= 14 && itemTime.Minute == 0 && itemTime.Hour % 2 == 0)
+                    {
+                        timeText = itemTime.ToString("HH:mm");
+                    }
+                    else if (slotWidth >= 8 && itemTime.Minute == 0 && itemTime.Hour % 4 == 0)
+                    {
+                        timeText = itemTime.ToString("HH:mm");
+                    }
+                }
+                else // Hourly intervals (24 entries)
+                {
+                    int hour = itemTime.Hour;
+                    // Show all hours if space allows, otherwise show every 2nd or 3rd
+                    if (slotWidth >= 14)
+                    {
+                        timeText = hour.ToString();
+                    }
+                    else if (slotWidth >= 10 && i % 2 == 0)
+                    {
+                        timeText = hour.ToString();
+                    }
+                    else if (slotWidth >= 6 && i % 3 == 0)
+                    {
+                        timeText = hour.ToString();
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(timeText))
+                {
+                    var timeLabel = new Label
+                    {
+                        Text = timeText,
+                        FontSize = slotWidth >= 14 ? 10 : 9,
+                        HorizontalTextAlignment = TextAlignment.Center,
+                        TextColor = secondaryTextColor
+                    };
+
+                    AbsoluteLayout.SetLayoutBounds(timeLabel, new Rectangle(
+                        slotOffset - slotPadding / 2,
+                        topPadding + drawableHeight + 4,
+                        slotWidth,
+                        14));
+                    AbsoluteLayout.SetLayoutFlags(timeLabel, AbsoluteLayoutFlags.None);
+                    chartContainer.Children.Add(timeLabel);
+                }
+            }
+
+            // Unit label in top-left corner
+            var unitLabel = new Label
+            {
+                Text = "c/kWh",
+                FontSize = 9,
+                TextColor = secondaryTextColor,
+                HorizontalTextAlignment = TextAlignment.Start,
+                VerticalTextAlignment = TextAlignment.Start
+            };
+            AbsoluteLayout.SetLayoutBounds(unitLabel, new Rectangle(2, 2, axisLabelWidth - 4, 16));
+            AbsoluteLayout.SetLayoutFlags(unitLabel, AbsoluteLayoutFlags.None);
+            chartContainer.Children.Add(unitLabel);
+
+            void AddYAxisLabel(double value, Rectangle bounds)
+            {
+                var label = new Label
+                {
+                    Text = $"{value:0.0}",
+                    FontSize = 9,
+                    TextColor = axisTickColor,
+                    HorizontalTextAlignment = TextAlignment.End,
+                    VerticalTextAlignment = TextAlignment.Center
+                };
+                AbsoluteLayout.SetLayoutBounds(label, bounds);
+                AbsoluteLayout.SetLayoutFlags(label, AbsoluteLayoutFlags.None);
+                chartContainer.Children.Add(label);
+            }
+
+            void AddHorizontalGuide(double y, double width, Color color, double thickness = 1, double opacity = 0.25)
+            {
+                var line = new BoxView
+                {
+                    Color = color,
+                    Opacity = opacity,
+                    HeightRequest = thickness
+                };
+                // Ensure guide line stays within bounds
+                AbsoluteLayout.SetLayoutBounds(line, new Rectangle(chartStartX, y, width, thickness));
+                AbsoluteLayout.SetLayoutFlags(line, AbsoluteLayoutFlags.None);
+                chartContainer.Children.Add(line);
+            }
+        }
+
+        // Tercile-based categorization: sort the day's prices, split into thirds;
+        // each price is colored by which third it falls in (Aurora semantic colors).
+        private static (double lowBound, double midBound) GetTercileBounds(List<double> sortedValues)
+        {
+            int n = sortedValues.Count;
+            if (n == 0)
+                return (0, 0);
+
+            double lowBound = sortedValues[Math.Max(0, (int)Math.Ceiling(n / 3.0) - 1)];
+            double midBound = sortedValues[Math.Max(0, (int)Math.Ceiling(n * 2 / 3.0) - 1)];
+            return (lowBound, midBound);
+        }
+
+        private Color GetPriceColor(double price, double lowBound, double midBound)
+        {
+            if (price <= lowBound)
+                return Color.FromHex("#34D399"); // Mint (cheapest tercile)
+            if (price <= midBound)
+                return Color.FromHex("#FBBF24"); // Amber (middle tercile)
+            return Color.FromHex("#FB7185");     // Rose (most expensive tercile)
+        }
+    }
 }
