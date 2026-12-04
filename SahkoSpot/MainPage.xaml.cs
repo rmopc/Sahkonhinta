@@ -453,9 +453,14 @@ namespace Sahkonhinta_App
             AddHorizontalGuide(topPadding + drawableHeight, drawableWidth, axisLineColor, 1, 0.18);
 
             // Price scale labels on the left
-            AddYAxisLabel(maxPrice, new Rectangle(0, topPadding - 10, axisLabelWidth - 4, 16));
-            AddYAxisLabel((maxPrice + minPrice) / 2, new Rectangle(0, topPadding + drawableHeight / 2 - 8, axisLabelWidth - 4, 16));
-            AddYAxisLabel(minPrice, new Rectangle(0, topPadding + drawableHeight - 10, axisLabelWidth - 4, 16));
+            // Stage 5 (F28): the rect value type is `Rect` in MAUI. Xamarin.Forms'
+            // `Xamarin.Forms.Rectangle` has no MAUI counterpart with that name - MAUI's
+            // Microsoft.Maui.Graphics has `Rect`/`RectF`, and the only type called
+            // `Rectangle` in Microsoft.Maui.Controls is Shapes.Rectangle, a draw-geometry
+            // element. AbsoluteLayout.SetLayoutBounds takes Microsoft.Maui.Graphics.Rect.
+            AddYAxisLabel(maxPrice, new Rect(0, topPadding - 10, axisLabelWidth - 4, 16));
+            AddYAxisLabel((maxPrice + minPrice) / 2, new Rect(0, topPadding + drawableHeight / 2 - 8, axisLabelWidth - 4, 16));
+            AddYAxisLabel(minPrice, new Rect(0, topPadding + drawableHeight - 10, axisLabelWidth - 4, 16));
 
             for (int i = 0; i < priceList.Count; i++)
             {
@@ -473,15 +478,20 @@ namespace Sahkonhinta_App
                 }
 
                 // Glass treatment: translucent fill + luminous top edge in the category color
+                // Stage 5 (F28): the legacy code built these with `new Color(c.R, c.G, c.B, a)`.
+                // MAUI's Microsoft.Maui.Graphics.Color has no R/G/B/A members (the public fields
+                // are Red/Green/Blue/Alpha, all Single) and its 4-arg constructor takes floats, so
+                // the double literals would not bind either. WithAlpha(Single) is the same operation
+                // - same RGB, new alpha - so the rendered colors are unchanged.
                 var bar = new BoxView
                 {
-                    Color = new Color(barColor.R, barColor.G, barColor.B, 0.28),
+                    Color = barColor.WithAlpha(0.28f),
                     WidthRequest = barWidth,
                     HeightRequest = barHeight,
                     CornerRadius = 2
                 };
 
-                AbsoluteLayout.SetLayoutBounds(bar, new Rectangle(
+                AbsoluteLayout.SetLayoutBounds(bar, new Rect(
                     slotOffset,
                     topPadding + drawableHeight - barHeight,
                     barWidth,
@@ -491,13 +501,13 @@ namespace Sahkonhinta_App
 
                 var barEdge = new BoxView
                 {
-                    Color = new Color(barColor.R, barColor.G, barColor.B, 0.85),
+                    Color = barColor.WithAlpha(0.85f),
                     WidthRequest = barWidth,
                     HeightRequest = 2,
                     CornerRadius = 1
                 };
 
-                AbsoluteLayout.SetLayoutBounds(barEdge, new Rectangle(
+                AbsoluteLayout.SetLayoutBounds(barEdge, new Rect(
                     slotOffset,
                     topPadding + drawableHeight - barHeight,
                     barWidth,
@@ -518,7 +528,7 @@ namespace Sahkonhinta_App
                         FontAttributes = FontAttributes.Bold
                     };
 
-                    AbsoluteLayout.SetLayoutBounds(priceLabel, new Rectangle(
+                    AbsoluteLayout.SetLayoutBounds(priceLabel, new Rect(
                         slotOffset,
                         topPadding + drawableHeight - barHeight - 14,
                         barWidth,
@@ -573,7 +583,7 @@ namespace Sahkonhinta_App
                         TextColor = secondaryTextColor
                     };
 
-                    AbsoluteLayout.SetLayoutBounds(timeLabel, new Rectangle(
+                    AbsoluteLayout.SetLayoutBounds(timeLabel, new Rect(
                         slotOffset - slotPadding / 2,
                         topPadding + drawableHeight + 4,
                         slotWidth,
@@ -592,11 +602,11 @@ namespace Sahkonhinta_App
                 HorizontalTextAlignment = TextAlignment.Start,
                 VerticalTextAlignment = TextAlignment.Start
             };
-            AbsoluteLayout.SetLayoutBounds(unitLabel, new Rectangle(2, 2, axisLabelWidth - 4, 16));
+            AbsoluteLayout.SetLayoutBounds(unitLabel, new Rect(2, 2, axisLabelWidth - 4, 16));
             AbsoluteLayout.SetLayoutFlags(unitLabel, AbsoluteLayoutFlags.None);
             chartContainer.Children.Add(unitLabel);
 
-            void AddYAxisLabel(double value, Rectangle bounds)
+            void AddYAxisLabel(double value, Rect bounds)
             {
                 var label = new Label
                 {
@@ -620,7 +630,7 @@ namespace Sahkonhinta_App
                     HeightRequest = thickness
                 };
                 // Ensure guide line stays within bounds
-                AbsoluteLayout.SetLayoutBounds(line, new Rectangle(chartStartX, y, width, thickness));
+                AbsoluteLayout.SetLayoutBounds(line, new Rect(chartStartX, y, width, thickness));
                 AbsoluteLayout.SetLayoutFlags(line, AbsoluteLayoutFlags.None);
                 chartContainer.Children.Add(line);
             }

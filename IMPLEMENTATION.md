@@ -486,7 +486,9 @@ Concrete edits, in this order:
 3. **`Frame` → `Border`** and **`ListView` → `CollectionView`** (10 and 2 uses) — optional, only once the migration itself is accepted. Both are warning-only.
 4. Optional: share the tercile palette between UI and widget (F16), and drop the redundant `ContainsKey` guards (F8).
 
-Commit(s): `fix(maui): restore bottom tab bar` / `refactor(maui): replace obsolete Frame and ListView` etc.
+Commit(s): `fix(maui): restore bottom tab bar` / `refactor(maui): replace obsolete Frame and ListView` etc. — **as actually committed, one commit per the ground rules: `stage-5: …` (see H10).**
+
+**As executed (2026-12-04):** item 1 needs no code (H9 + F30). Item 2 is a device check. Items 3 and 4 stay deliberately undone (F31). What Stage 5 *did* change is the two APIs that would have stopped the port compiling at all: `Rectangle` → `Rect` and `new Color(c.R, c.G, c.B, a)` → `c.WithAlpha(a)` (F28), plus the `SettingsStore` comments that repeated the wrong storage type (F29). So Stage 5 is code-fidelity work, and the visual pass (fonts, spacing, colours, tab strip) is still yours on the device.
 
 **USER CHECK:** side-by-side against the still-installed Play build: header spacing, card corners/borders, list row heights, chart bar width/spacing, tab bar position and colours, entry field look.
 
@@ -562,11 +564,16 @@ $apk  = Get-ChildItem "SahkoSpot\bin\Debug\net9.0-android35.0\*-Signed.apk" | Se
 # 2. the settings container (F1): the file must be <pkg>_preferences.xml with TaxPercentage/SpotProvision
 & $adb shell run-as $pkg ls shared_prefs
 & $adb shell run-as $pkg cat "shared_prefs/${pkg}_preferences.xml"
-#    Record the XML *element name* of the two keys, not just the value: a legacy double written by
-#    Xamarin.Essentials 1.7 appears as <float name="TaxPercentage" value="1.24" />. If it ever
-#    showed up as <string ...>, MAUI's Get(key, double) (which calls getFloat) would throw
-#    ClassCastException on first read - SettingsStore would need a string-tolerant read. F24 says
-#    both implementations use PutFloat, so <float> is what is expected; this is the one-line proof.
+#    Record the XML *element name* of the two keys, not just the value. Both Xamarin.Essentials 1.7.0
+#    and MAUI 9.0.111 store a double as a STRING written with InvariantCulture
+#    (editor.PutString(key, Convert.ToString(value, CultureInfo.InvariantCulture)), read back with
+#    GetString + double.TryParse(..., InvariantCulture)) - neither uses PutFloat for a double.
+#    So the expected shape is a string element whose *text* is the number:
+#        <string name="TaxPercentage">1.23</string>
+#    A float element (written as <float name="..." value="..." />) would be the failure mode: MAUI's
+#    GetString would then throw ClassCastException on first read, and SettingsStore would need a
+#    float-tolerant read. Corrected 2026-12-04 - an earlier note here claimed <float>, from a wrong
+#    reading of the two implementations (superseded by F29).
 #    and the widget's own cache container, which must survive the upgrade untouched:
 & $adb shell run-as $pkg cat shared_prefs/SahkoHintaWidgetPrefs.xml
 
@@ -690,7 +697,7 @@ Both stages ran as **copies, not `git mv`** (D12), because the legacy projects m
 - The **`MainPage` UI port was deliberately deferred** to Stage 3: the Stage 1 diagnostic page is what answers F1/F5/F8, and the Aurora UI needs the Stage 3 theme + `styles.xml` + font aliases to render correctly. Consequence: the Stage 2 USER CHECK (tabs, fonts, chart, settings round-trip) cannot pass yet — do it after Stage 3.
 - `AppShell.xaml(.cs)` deleted: MAUI's `TabbedPage` throws while Shell is active.
 - `SettingsStore` is where F1/F8 converge. The plan's sketch (static `Preferences.Get/Set/ContainsKey`) is correct for MAUI 9 — `Microsoft.Maui.Storage.PreferenceManager`'s XML doc says "Replacement for Xamarin Essentials Preferences" — and as executed it additionally:
-  - reads **`Android Preferences.GetFloat` first, then `GetDouble`**, and keeps `Set` writing `PutFloat`. Both the Xamarin.Essentials 1.7.3 release XML doc on nuget.org and `Microsoft.Maui.Essentials.xml` in the installed MAUI pack document the double as "stored as a native float", and Android's `Preferences.Get` will not convert float→double, so a plain `GetDouble` against the Play build's keys would throw `ClassCastException`. ⚠️ The Essentials side is **lineage-verified, not source-verified**: the raw source for the pinned version is not reachable from this machine, so the evidence is the identical XML doc on the 1.7.0 package named in `packages.config`. The fallback makes it safe either way, and the Stage 4 `run-as` snapshot settles it.
+  - uses **MAUI's static `Microsoft.Maui.Storage.Preferences`** (`ContainsKey`/`Get`/`Set`, plus the `sharedName` overload for the legacy named container). An earlier note in this bullet claimed it "reads `GetFloat` first, then `GetDouble`, and writes `PutFloat`" — that is **wrong and was never the code** (checked against `git show 5544e72:SahkoSpot/Services/SettingsStore.cs`). What both implementations actually do is store a `double` as an **InvariantCulture string**; see the correction in F24.
   - **dropped the planned `SettingsStore(Context)` overloads.** The widget's `SahkoHintaWidgetPrefs` container holds different keys and a *string* timestamp; routing it through `Preferences` would change which file is used and lose the user's cached widget data. The widget keeps its own `ISharedPreferences` code.
 - `<Nullable>disable</Nullable>` added to the csproj: the legacy sources predate nullable annotations and produce ~80 warnings in MAUI, which would bury the obsolescence warnings that matter.
 - `<MauiFont Include="Resources\Fonts\*.ttf" />` added, and `MauiProgram.ConfigureFonts` reproduces the six `ExportFont` aliases exactly (including *Medium* → plain `SpaceGrotesk`).
@@ -712,7 +719,7 @@ All of this was verified by reading the installed SDK/MSBuild files and the ship
 
 **F23 — native resources need no `<AndroidResource>` item, but the SDK glob is only one folder deep.** `Microsoft.Maui.Controls.SingleProject.Before.targets` (L10, L39–42) sets `EnableDefaultAndroidItems=false`, `MonoAndroidResourcePrefix=Platforms\Android\Resources` and picks up `Platforms\Android\AndroidManifest.xml` automatically; `Microsoft.Maui.Controls.Globs.props` (L44–55) then includes `$(MonoAndroidResourcePrefix)/*/*.xml|*.axml|*.png|*.jpg|*.gif`, `font/*.t[tf]c`, `raw/*`. Every migrated file sits at exactly that depth, so an added `**` glob would only duplicate items. Anything two folders deep, or a file type outside that list, still needs an explicit item.
 
-**F24 — MAUI's Android `Preferences` writes the same native type in the same file as Xamarin.Essentials 1.7.** String-probing the shipped `Microsoft.Maui.Essentials.dll` (9.0.111, `lib/net9.0-android35.0`) shows `GetDefaultSharedPreferences`, `GetSharedPreferences`, `PutFloat`/`GetFloat`/`PutInt`/`PutLong`/`PutString` and no `xamarinessentials` string anywhere. Consequences: (a) MAUI's default container is the AndroidX default file `<package>_preferences.xml`, i.e. the legacy app's settings file; (b) a MAUI *named* container is literally `GetSharedPreferences(name)` → `<name>.xml`, so asking for the container name `com.companyname.s_hk_hinta_app.xamarinessentials` reads exactly the file Essentials 1.7 used — that is what `SettingsStore.LegacyContainer` does, and MAUI will never read it by itself; (c) a MAUI `double` goes in through `PutFloat`, the type the legacy keys were written with, so the values round-trip without a cast.
+**F24 — MAUI's Android `Preferences` uses the same container as Xamarin.Essentials 1.7 — but the *stored type* claim below was wrong and is corrected by F29.** String-probing the shipped `Microsoft.Maui.Essentials.dll` (9.0.111, `lib/net9.0-android35.0`) shows `GetDefaultSharedPreferences`, `GetSharedPreferences`, `PutFloat`/`GetFloat`/`PutInt`/`PutLong`/`PutString` and no `xamarinessentials` string anywhere. Consequences: (a) MAUI's default container is the AndroidX default file `<package>_preferences.xml`, i.e. the legacy app's settings file — confirmed; (b) a MAUI *named* container is literally `GetSharedPreferences(name)` → `<name>.xml`, so asking for the container name `com.companyname.s_hk_hinta_app.xamarinessentials` reads exactly the file Essentials 1.7 used — that is what `SettingsStore.LegacyContainer` does, and MAUI will never read it by itself; (c) ~~a MAUI `double` goes in through `PutFloat`~~ **no: both write it with `PutString` — see F29.** The probe cannot distinguish the two, because every native setter/getter name is present in the assembly regardless of which one the `double` overload calls.
 
 **F25 — the port subclasses `MauiAppCompatActivity`, not the template's `MauiActivity`.** `Microsoft.Maui.MauiAppCompatActivity` (9.0.111, `src/Core/src/Platform/Android/`) is the direct equivalent of `FormsAppCompatActivity`: it does the host init `Forms.Init` used to do, and it does *not* add a splash-window step. Keeping it means the legacy `[Activity(...)]` attribute (label, `@mipmap/icon`, `@style/MainTheme`, `ConfigurationChanges`) and the permission/locale code stay byte-identical. Two related checks: `LoadApplication` does not exist anywhere in `Microsoft.Maui.dll` 9.0.111 (string-probed), and neither that class nor `MauiApplication` exposes a static `Instance` — which is fine, because no code in either tree ever used one (`grep` for `Instance` finds only `AppWidgetManager.GetInstance` and `WorkManager.GetInstance`). The MAUI host instead reaches the page through `MauiProgram.CreateMauiApp()` ← `MainApplication.CreateMauiApp()`.
 
@@ -737,3 +744,41 @@ Nothing else changed in Stage 4, so its commit is the verification runbook (Part
 - Items 3 and 4 (`Frame`→`Border`, `ListView`→`CollectionView`, shared tercile palette, dropping the `ContainsKey` guards) stay optional and are deliberately *not* done while the migration itself is unverified.
 
 **What the developer has to do now:** build `SahkoSpot` in Visual Studio (Debug, the device that carries the Play build), then run Part F steps 1-7 and report the six recorded values — `versionCode=2 versionName=1.1 targetSdk=35`, the merged `<application android:theme>`, the receiver class name, the two prefs files with their element types, the `SpotProvision` probe result, and whether the widget survived the upgrade install. If VS reports compile errors, paste them: Stages 1-4 were written without any build (ground rule 1), so the first real compile is itself a verification step.
+
+### H10 Stage 5 record (2026-12-04): two renames that were silently blocking the compile, and four closed questions
+
+Again static evidence only (ground rule 1): MAUI 9.0.111 reference assemblies/docs and the 9.0.111 sources from `github.com/dotnet/maui`, plus `Xamarin.Essentials` 1.7.0's own `Preferences.android.cs`.
+
+**F28 — two Xamarin.Forms drawing APIs have no same-named MAUI counterpart, and the legacy form would not compile.** `MainPage.xaml.cs`'s chart builder used `Rectangle` and `new Color(c.R, c.G, c.B, a)`:
+
+- `Xamarin.Forms.Rectangle` → **`Microsoft.Maui.Graphics.Rect`** (`Rect(Double, Double, Double, Double)`, in the `Microsoft.Maui.Graphics.xml` doc of 9.0.111). MAUI has no type named `Rectangle` in `Microsoft.Maui.Graphics`; the only `Rectangle` in `Microsoft.Maui.Controls` is `Shapes.Rectangle`, a draw-geometry *element*. `AbsoluteLayout.SetLayoutBounds` takes `Rect`, and the existing `double` locals bind to it unchanged, so this is a pure rename at 9 call sites plus the local `AddYAxisLabel(double, Rect)` signature.
+- `Microsoft.Maui.Graphics.Color` has **no `R`/`G`/`B`/`A` members** — its public fields are `Red`/`Green`/`Blue`/`Alpha`, and its four-arg constructor is `Color(Single, Single, Single, Single)`, i.e. floats, while the legacy locals are `double`. So the Forms expression fails on both the member names and the conversion. The compile-clean, behaviour-identical form is **`barColor.WithAlpha(0.28f)`** / **`.WithAlpha(0.85f)`** (`Color.WithAlpha(Single)` returns a copy with a new alpha — exactly what the legacy code did by hand).
+
+Applied at every chart site: translucent bar fill, the luminous top edge, the horizontal guides, and the axis/time/unit labels. Nothing else in the file uses a Forms-only drawing type.
+
+**F29 — correction to F24(c): the two settings keys are stored as a *string*, not a float.** Source of both implementations, `Preferences.android.cs`:
+
+| | Xamarin.Essentials 1.7.0 | MAUI 9.0.111 |
+|---|---|---|
+| write a `double` | `editor.PutString(key, Convert.ToString(value, CultureInfo.InvariantCulture))` (L76-79) | same (L80-83) |
+| read a `double` | `GetString` + `double.TryParse(..., CultureInfo.InvariantCulture)` (L107-110) | same (L130-133) |
+| default container | `PreferenceManager.GetDefaultSharedPreferences(context)` | same |
+| context source | `IPlatformApplication.Current.Application` | `Android.App.Application.Context` — no host needed, so `Preferences` is safe from the widget/`BootReceiver` worker thread |
+
+That is byte-for-byte the same storage, and the *whole point* of F24's "same file" conclusion survives; only the type claim was wrong. Practical consequences: (i) Part F step 2 now expects a **string** element (`<string name="TaxPercentage">1.23</string>`, value as element text) — a `float` element would be the anomaly, and MAUI's `GetString` would then throw `ClassCastException`, the failure mode in the opposite direction from what the earlier note said; (ii) because the number is written and parsed with `InvariantCulture`, the fi-FI pin (F19) cannot affect the *stored* settings — it only affects UI parsing (F27), which sharpens the culture probe's meaning; (iii) `SettingsStore`'s comments were corrected to match. The `LegacyContainer` fallback stays as cheap insurance.
+
+**F30 — the platform-specific `xmlns` had to change, and `MainPage.xaml` already carries the right one.** Xamarin.Forms wrote `xmlns:android="http://schemas.xamarin.com/xaml/android"`. That URI is **not** declared in MAUI 9.0.111: `src/Controls/src/Core/Properties/AssemblyInfo.cs` has `XmlnsDefinition` attributes only for `…/dotnet/2021/maui`, `…/maui/design` and `winfx/2006|2009/xaml`, and `schemas.xamarin.com` appears in **no** MAUI assembly (scanned, UTF-16 and ASCII, of every `Microsoft.Maui.Controls*.dll` and the build tasks in the NuGet cache). XAML resolves an attached property through `ApplyPropertiesVisitor.GetRealNameAndType` → `XamlParser.GetElementType(new XmlType(namespaceURI, …))`, and an unknown URI ends at `XamlParseException: Type … not found in xmlns …`. The MAUI form — used by dotnet/maui's own 9.0.111 sample `Pages/PlatformSpecifics/Android/AndroidSwipeViewTransitionModePage.xaml` — is:
+
+```xml
+xmlns:android="clr-namespace:Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific;assembly=Microsoft.Maui.Controls"
+```
+
+`SahkoSpot/MainPage.xaml` line 5 already says exactly that, and line 6 keeps `android:TabbedPage.ToolbarPlacement="Bottom"`. Both the attached property and the enum are in the shipped 9.0.111 docs: `PlatformConfiguration.AndroidSpecific.TabbedPage.ToolbarPlacementProperty` / `SetToolbarPlacement` / `GetToolbarPlacement`, and `…AndroidSpecific.ToolbarPlacement` with `Default`/`Top`/`Bottom`. **Stage 5 item 1 is therefore confirmed closed: bottom tab bar, no Shell, no restructure** — it is now only a visual check.
+
+**F31 — `Frame` and `ListView` really are warning-only, so item 3 stays deferred.** In 9.0.111 `Frame` carries `[Obsolete("Frame is obsolete as of .NET 9. Please use Border instead.")]` (class + `FrameExtensions`) → CS0618 warnings; `ListView` is *not* `[Obsolete]` as a type. Every `Frame` member the Aurora XAML uses exists in MAUI 9 (`BorderColor`, `HasShadow`, `CornerRadius` — and `BoxView.CornerRadius` too), so the XAML loads. Converting 10 `Frame`s and 2 `ListView`s changes layout defaults (padding, divider, recycling, row height) on the exact screens whose parity has to be judged first — the order in the plan is right: parity first, refactor second.
+
+**F32 — `CharacterSpacing` exists in MAUI 9 and is the same property, so item 2 is a visual check only.** `Label.CharacterSpacingProperty = TextElement.CharacterSpacingProperty` in 9.0.111 `Label.cs`; both the Xamarin.Forms and MAUI docs describe the same `double` property. Whether "2.6" renders identically in MAUI's handler is only answerable on the phone, side by side with the Play build.
+
+**Stage 5 as committed:** the `Rect`/`WithAlpha` fixes in `MainPage.xaml.cs` plus the corrected `SettingsStore` comments (F29) and these notes. No `Frame`/`ListView` conversion, no Shell, no palette de-duplication (items 3-4).
+
+**Next is Stage 5b, and it is still blocked on this machine:** the 10-band workloads come from the VS Installer (GUI/UAC), and `sdkmanager "platforms;android-36" "build-tools;36.0.0"` needs the same. Until both land, `net10.0-android36.0` cannot build here (H2, H9), and per H3 no Play update can ship without it.
