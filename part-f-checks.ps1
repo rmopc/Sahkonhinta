@@ -87,20 +87,38 @@ $pkg = Invoke-Adb @('shell', 'dumpsys', 'package', $Package)
 if (-not $pkg) { Write-Host 'no output - device offline?' -ForegroundColor Yellow }
 $pkg | Select-String -Pattern 'versionCode|versionName|minSdk|targetSdk|flags=|pkgFlags=' |
     ForEach-Object { "  " + $_.Line.Trim() }
-Write-Host '  expected: versionCode=2 versionName=1.1 minSdk=35 targetSdk=35 (Stage 5b raises targetSdk to 36)'
+Write-Host '  expected: versionCode=2 versionName=1.1 minSdk=31 targetSdk=35 (csproj L66 + TFM; Stage 5b raises targetSdk to 36)'
+Write-Host '  and pkgFlags should contain DEBUGGABLE while you are still running Debug builds (probe 2/3 need it)'
 
+$prefsList = Invoke-Adb @('shell', 'run-as', $Package, 'ls', 'shared_prefs')
+$script:RunAsBlocked = (($prefsList -join ' ') -match 'not debuggable|run-as:|Permission denied')
 Write-Head '2. Settings survived the upgrade install? (default SharedPreferences)'
-Write-Host "  ls shared_prefs:"
-Invoke-Adb @('shell', 'run-as', $Package, 'ls', 'shared_prefs') | ForEach-Object { "    $_" }
-Write-Host "  $SettingsPrefs.xml (TaxPercentage / SpotProvision must be <string>, never <float>):"
-Invoke-Adb @('shell', 'run-as', $Package, 'cat', "shared_prefs/$SettingsPrefs.xml") | ForEach-Object { "    $_" }
+if ($RunAsBlocked) {
+    Write-Host "  run-as refused: $($prefsList -join ' ')" -ForegroundColor Yellow
+    Write-Host '  run-as only works on a DEBUGGABLE build, i.e. a Debug build. A Release APK cannot be read this way'
+    Write-Host '  (no root), and this app declares no allowBackup, so "adb backup" cannot read it either.'
+    Write-Host '  On a Release build: check identity in probe 1 and use the app + widget; do the prefs diff on the'
+    Write-Host '  Debug build that was installed just before it (that is the upgrade-install being tested anyway).'
+} else {
+    Write-Host '  ls shared_prefs:'
+    $prefsList | ForEach-Object { "    $_" }
+    Write-Host "  $SettingsPrefs.xml (TaxPercentage / SpotProvision must be <string>, never <float>):"
+    Invoke-Adb @('shell', 'run-as', $Package, 'cat', "shared_prefs/$SettingsPrefs.xml") | ForEach-Object { "    $_" }
+}
 
 Write-Head '3. Widget cache (the placed widget keeps working across the update)'
-Invoke-Adb @('shell', 'run-as', $Package, 'cat', "$WidgetPrefs.xml") |
-    ForEach-Object { "    $_" }
-Write-Host "    keys of record: widget_data, widget_updated"
+if ($RunAsBlocked) {
+    Write-Host '  skipped: run-as refused (see probe 2).' -ForegroundColor Yellow
+} else {
+    Invoke-Adb @('shell', 'run-as', $Package, 'cat', "$WidgetPrefs.xml") |
+        ForEach-Object { "    $_" }
+    Write-Host "    keys of record: widget_data, widget_updated"
+}
 
 if ($Snapshot) {
+    if ($RunAsBlocked) {
+        Write-Host '-Snapshot needs a debuggable build: nothing was saved.' -ForegroundColor Red
+    } else {
     New-Item -ItemType Directory -Force -Path $SnapshotDir | Out-Null
     foreach ($f in @("$SettingsPrefs.xml", "$WidgetPrefs.xml")) {
         $out = Join-Path $SnapshotDir $f
@@ -108,6 +126,7 @@ if ($Snapshot) {
         Write-Host "saved snapshot: $out"
     }
     Write-Host 'Now install the next build (e.g. the Stage 5b MAUI 10 build) and re-run with -CompareSnapshot.'
+    }
 }
 
 if ($CompareSnapshot) {
@@ -138,6 +157,25 @@ if ($CompareSnapshot) {
     }
 }
 
+Write-Head '3c. Widget worker class-name continuity (H18)'
+Write-Host '  WidgetUpdateWorker has no [Register]/Name= (in the legacy app either), so its Java name is'
+Write-Host '  the md5-of-assembly-qualified-name callable wrapper. The assembly name changed here'
+Write-Host '  (legacy Sahkonhinta_App.Android -> MAUI SahkoSpot), so that md5 name changed too - and'
+Write-Host '  JobScheduler persists its jobs across an upgrade install. A stale job names a class the'
+Write-Host '  new APK does not contain, which can stop the 15-minute widget refresh after the update.'
+$jobs = Invoke-Adb @('shell', 'dumpsys', 'jobinfo')
+$pat = [regex]::Escape($Package) + '|WidgetUpdateWorker|md5'
+$mine = $jobs | Select-String -Pattern $pat
+if (-not $mine) {
+    Write-Host '  no JobScheduler jobs naming this package right now (nothing persisted yet, or the app'
+    Write-Host '  has not been started since boot) - re-run this probe ~15 min after opening the app.' -ForegroundColor Yellow
+} else {
+    $mine | Select-Object -First 25 | ForEach-Object { "    " + $_.Line.Trim() }
+}
+Write-Host '  Pass condition: widget_updated (probe 3) keeps advancing on its own, and this is clean:'
+Write-Host "    adb logcat -d | Select-String -Pattern 'SahkoWidget|WorkManager|JobScheduler' | Select-String -Pattern 'nable|class|md5'"
+Write-Host '  If a stale md5 job shows up: IMPLEMENTATION.md H18 has the one-line remedy.'
+
 if ($aapt) {
     Write-Head '4. Merged manifest of the built APK (Part F identity + permissions)'
     if (-not $Apk) {
@@ -150,6 +188,16 @@ if ($aapt) {
     }
     if (-not $Apk -or -not (Test-Path $Apk)) {
         Write-Host 'no APK under SahkoSpot\bin - build in Visual Studio first, or pass -Apk <path>.' -ForegroundColor Yellow
+        $aab = Get-ChildItem 'SahkoSpot\bin' -Recurse -Filter '*.aab' -ErrorAction SilentlyContinue |
+               Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($aab) {
+            Write-Host "  there IS a bundle here: $($aab.FullName)" -ForegroundColor Yellow
+            Write-Host '  a Release build makes an .aab AND an .apk (AndroidPackageFormats=aab;apk), so pass the .apk to this probe.'
+        }
+    } elseif ($Apk -match '\.aab$') {
+        Write-Host "-Apk got a bundle: $Apk" -ForegroundColor Yellow
+        Write-Host '  aapt (v1) cannot dump an .aab manifest (it is protobuf, Aapt2.targets sets _ProtobufFormat).'
+        Write-Host "  use: aapt2 dump xmltree --file base/manifest/AndroidManifest.xml `"$Apk`""
     } else {
         Write-Host "apk: $Apk"
         $tree = & $aapt dump xmltree "$Apk" --file AndroidManifest.xml 2>&1 | ForEach-Object { $_.ToString() }

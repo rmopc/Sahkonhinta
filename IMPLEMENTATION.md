@@ -173,7 +173,7 @@ So the legacy file (`Sähköhinta App.Android/Resources/values/styles.xml`, `<st
 
 ### F14 🔎 `dynamic` + Release trimming is the one Release-only hazard
 
-`MainPage` and `PriceDataService` use `dynamic` over `JToken`s, and Newtonsoft reflects. MAUI's default Release settings (framework-only trimming, no AOT) should be fine — but if Release misbehaves where Debug works, the first thing to suspect is `dynamic`, and the fix is to type the tokens as `JToken`/`JArray` instead. Keep this in the Stage 6 notes; do not pre-emptively rewrite.
+`dynamic` is only in `MainPage.xaml.cs` — the two `currentPriceDataToday/Tomorrow` fields (L34-35) and `DrawChart(dynamic priceData)` (L396). `Services\PriceDataService.cs` is strongly typed (`JObject`/`JArray` throughout, verified), and the reflection-based JSON is in the **widget**: `JsonConvert.DeserializeObject<List<Services.Price>>` / `<WidgetData>` and `SerializeObject` in `Platforms\Android\PriceWidgetProvider.cs` (L291-301, L399, L418). MAUI's Release defaults do trim **and** AOT-compile (H17 — the earlier "framework-only trimming, no AOT" note here was wrong), but `TrimMode=partial` roots the public members of non-trimmable assemblies and every POCO involved lives in `SahkoSpot.dll`, so this is expected to be fine. If Release misbehaves where Debug works, suspect `dynamic` first and fix by typing the tokens as `JToken`/`JArray`. Keep this in the Stage 6 notes; do not pre-emptively rewrite.
 
 ### F15 🔎 Housekeeping the plan asks for is already done — and one target does not exist
 
@@ -508,8 +508,9 @@ Commit: `stage-5b: bump to net10.0-android36.0 (MAUI 10)`.
 
 ### Stage 6 — Release build
 
-- ⚠️ Leave Release settings at the MAUI defaults: framework-only trimming, **no** full trimming, **no** AOT (Newtonsoft + `dynamic`, F14).
-- Test an upgrade install (not a clean install) of the **Release** build over the Debug build you have been using, so `versionCode 2` and the signing key line up.
+- ⚠️ Know what the defaults are before deciding (H17, measured from the installed SDK): a plain `Release` build **already** trims (`PublishTrimmed=true`, `AndroidLinkMode=SdkOnly`, `TrimMode=partial`, warnings suppressed) **and** AOT-compiles (`RunAOTCompilation=true`, profiled), and emits an `.aab` plus an extra `.apk`. That is fine to ship, but it changes two runtime variables at once — and this app's risky surface is `dynamic` + `JsonConvert` (F14).
+- So run Release in two steps: **(a)** parity run with `-p:PublishTrimmed=false -p:RunAOTCompilation=false` to confirm the UI, widget, notification and settings behaviour with no linker/AOT variable in play; **(b)** shipping run with the SDK defaults, then re-check the widget end-to-end (it is the code path that does the reflection) and read the merged manifest on the extra `.apk`, not the `.aab`. Note that a Release APK is not debuggable, so `part-f-checks.ps1` probes 2/3 cannot read its `shared_prefs` — the prefs diff has to come from the Debug build that was installed just before it, which is the upgrade install being tested anyway. Keep both switches on the build line; do not commit them to the csproj.
+- Test an upgrade install (not a clean install) of the **Release** build over the Debug build you have been using, so `versionCode 2` and the signing key line up — and read H16 §1 first: the signing decision is the one step that can wipe `SharedPreferences`, and no `debug.keystore` exists on this machine yet (H17 §3).
 - Re-run the Stage 3 + Stage 4 device checks: fetch, JSON parse, `dynamic` paths, 15-min toggle, chart, widget, notification, status-bar icon, settings after restart.
 - If Release fails where Debug works: suspect `dynamic`/trimming first; fix by typing the tokens as `JToken`/`JArray`, or add a trimming root — decide then, don't pre-empt.
 
@@ -565,7 +566,7 @@ Commit: `chore: remove Xamarin.Forms projects after MAUI parity confirmed`.
 
 Paths as they actually are on this machine (MAUI 9 TFM, build-tools 35.0.0, `adb` from the SDK's `platform-tools`):
 
-Probes 1-3 and the merged-manifest dump are also packaged as **`part-f-checks.ps1`** in the repo root: run it from the repo root with the phone attached and it prints the same report (it locates `adb`/`aapt` itself and picks the newest APK under `SahkoSpot\bin`). It is read-only unless you pass `-Trigger` (which sends the `APPWIDGET_UPDATE` broadcast). For the Stage 5b settings test it does the before/after work for you: `-Snapshot` before installing the MAUI 10 build, `-CompareSnapshot` after - the diff ignores only `widget_updated`, so a lost `TaxPercentage` is impossible to miss. The commands below stay authoritative; the script is only a convenience wrapper over them.
+Probes 1-3, the worker class-name check (H18) and the merged-manifest dump are also packaged as **`part-f-checks.ps1`** in the repo root: run it from the repo root with the phone attached and it prints the same report (it locates `adb`/`aapt` itself and picks the newest APK under `SahkoSpot\bin`). It is read-only unless you pass `-Trigger` (which sends the `APPWIDGET_UPDATE` broadcast). Probes 2/3 read the app's private files with `run-as`, which only works on a **debuggable** build, so do the settings/widget-cache reads while a Debug build is installed; on a Release APK the script says so instead of printing noise. For the Stage 5b settings test it does the before/after work for you: `-Snapshot` before installing the MAUI 10 build, `-CompareSnapshot` after - the diff ignores only `widget_updated`, so a lost `TaxPercentage` is impossible to miss. The commands below stay authoritative; the script is only a convenience wrapper over them.
 
 ```powershell
 $sdk = "C:\Program Files (x86)\Android\android-sdk"
@@ -928,7 +929,7 @@ Two extra notes from the same inspection:
 
 **Stage 6 (Release/Play parity) — build-side only; the Play Console work stays out of scope (ground rule 7).**
 1. Signing: the legacy app was signed by Play App Signing. A MAUI Release build needs a keystore the developer owns; a **debug** keystore APK cannot upgrade-install over the Play build (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`, D8). Decide once: a new keystore + upload key, or the previous keystore if it still exists. This is the only step that can wipe `SharedPreferences`, and it must not be done before step 2 of Part F.
-2. Release-only build settings that are off in Debug and therefore untested here: trimming and the linker. `SahkoSpot.csproj` currently uses the template defaults (`PublishTrimmed`/`TrimMode` unset), which for MAUI Android release means the default "framework only" behaviour — safe for `dynamic`/Newtonsoft (F14), but it is a **device** check (the HINNAT list is built through `dynamic` + `JsonConvert`). If trimming is ever raised to full or AOT is enabled, `dynamic` in `PriceDataService`/`MainPage` needs `DynamicallyAccessedMembers` roots; that decision belongs to the developer.
+2. Release-only build settings that are off in Debug and therefore untested here — **and the defaults are not "nothing":** a plain `Release` build trims *and* AOT-compiles. Measured from the installed SDK in H17: `PublishTrimmed=true` + `AndroidLinkMode=SdkOnly` + `TrimMode=partial` (warnings suppressed) + `RunAOTCompilation=true` + `AndroidEnableProfiledAot=true`, and the output is an `.aab` (plus an extra `.apk`). Our reflection surface is `dynamic` in `MainPage.xaml.cs` (L34-35, L396) and `JsonConvert`/`JObject` over `List<Services.Price>` and `WidgetData` in `Platforms\Android\PriceWidgetProvider.cs` (L291-301, L399, L418); the POCOs live in our own assembly, which `TrimMode=partial` roots rather than trims, so the default is *expected* to survive — but that is exactly F14 and it is a device check, not a reading. Recommended order: build the parity Release with `-p:PublishTrimmed=false -p:RunAOTCompilation=false` so the UI/widget/settings checks are not confounded, then build with the SDK defaults and re-check the widget end-to-end on that artifact (it is the reflection-heavy path: JSON in, JSON out, `RemoteViews`). A Release APK is not debuggable, so probes 2/3 of `part-f-checks.ps1` cannot read its prefs — take that diff from the Debug build, which is the upgrade source anyway. Do not put either property in the csproj: the decision belongs on the build line, and committing them would silently change what "Release" means for the next person.
 3. `AndroidManifest` release parity: no `allowBackup` anywhere (U7), so nothing to carry over. Re-run the merged-manifest check on the **release** APK, not just the debug one.
 4. Versioning is already correct and must not move again: `ApplicationVersion=2`, `ApplicationDisplayVersion=1.1`.
 
@@ -937,3 +938,45 @@ Two extra notes from the same inspection:
 2. A Release/Play-capable MAUI build exists (Stage 6), because after Stage 7 the legacy project is no longer buildable as a fallback.
 3. Then, and only then: remove the three legacy projects from `SähköSpot.sln`, `git rm` the two legacy project folders (keep the `.iOS` folder decision explicit — it is out of scope and currently still in the repo), and drop the Stage-3 compatibility aliases in `Platforms/Android/Resources/values/styles.xml` once nothing references `MainTheme`/`MainTheme.Base` any more (the aliases exist only for the legacy theme name; H11 says `Maui.MainTheme.NoActionBar` itself must stay).
 4. The legacy `Fonts/` folder can be deleted with the legacy project; the MAUI copies under `Resources/Fonts/` are the ones in use (H13). If the developer decides to reproduce the shipped look instead, delete the six `AddFont` calls and the `MauiFont` glob, not the files.
+
+### H17 Release-mode defaults, measured from the installed Android SDK (2026-12-04)
+
+Read out of `C:\Program Files\dotnet\packs\Microsoft.Android.Sdk.Windows\35.0.78` (the workload band this machine builds with) — `targets\Microsoft.Android.Sdk.DefaultProperties.targets`, `tools\Xamarin.Android.Common.targets`, `tools\Xamarin.Android.Aapt2.targets`. `SahkoSpot.csproj` sets none of these, so they are what VS will actually do in `Release`.
+
+| Behaviour | Debug | Release | Where |
+|---|---|---|---|
+| `AndroidLinkMode` | `None` | `SdkOnly` | DefaultProperties L60, L82 |
+| `PublishTrimmed` | unset (L80 needs `AndroidLinkMode=SdkOnly/Full`, L81 needs Release) | **true** | L80-82 |
+| `TrimMode` | — | `partial` (only `AndroidLinkMode=Full` makes it `full`) | L85-86 |
+| `SuppressTrimAnalysisWarnings` | — | `true` unless `TrimMode=full` | L87-88 |
+| `RunAOTCompilation` | false | **true** | L94 |
+| `AndroidEnableProfiledAot` | — | `true` when AOT is on | L100 |
+| `UseInterpreter` | `true` | unset ⇒ false | L61 |
+| `EmbedAssembliesIntoApk` | false | `true` | L64 |
+| package format | `apk` | **`aab` primary + extra `apk`** (`AndroidPackageFormats=aab;apk`) | L66; Common.targets L256-260 |
+
+Consequences that matter here:
+
+1. **"Release build" silently changes two runtime variables at once** (trimming and AOT). Since F14 is about `dynamic` + `JsonConvert`, do the first on-device Release run with `-p:PublishTrimmed=false -p:RunAOTCompilation=false`, then re-check the widget end-to-end on a default-settings build (that is the reflection-heavy path). Both switches together also avoid `XA1030` (AOT without trimming, L98).
+2. **A Release build produces a `.aab` as its primary artifact** and an extra `.apk` for installing (Common.targets L257, L2552). Part F probe 4 reads an `.apk`: `aapt` (v1) cannot dump the bundle's manifest, because Aapt2.targets L208 switches the bundle to protobuf resource format. `aapt2 dump xmltree --file base/manifest/AndroidManifest.xml <bundle>` is the bundle route. `part-f-checks.ps1` now prints that hint instead of failing. A Release APK is also **not debuggable**, so probes 2/3/3b cannot read its `shared_prefs` — take that diff from the Debug build.
+3. **Signing property names, for the record:** unless `AndroidKeyStore=True`, the SDK signs with `%LocalAppData%\Xamarin\Android\debug.keystore` (Common.targets L679, L2400-2428) — with `True` it reads `AndroidSigningKeyStore`, `AndroidSigningStorePass`, `AndroidSigningKeyAlias`, `AndroidSigningKeyPass` (L2432-2441). None of those are set here and **no `debug.keystore` exists on this machine yet** (checked `%LocalAppData%\Xamarin\Android`, `%LocalAppData%\Xamarin`, `%USERPROFILE%\.android`), so the first VS build creates it. That key is not the Play upload key ⇒ D8's `INSTALL_FAILED_UPDATE_INCOMPATIBLE` is waiting; keep the four signing properties out of the repo.
+4. Nothing has been built on this machine at all yet (`SahkoSpot\bin` does not exist), so every Part F probe that needs an APK is a post-VS-build step, not something that can be checked now.
+
+### H18 The one Java class name that is *not* pinned: `WidgetUpdateWorker` (found by static diff, 2026-12-04)
+
+Everything in the "must never change" table is pinned except this. `Platforms\Android\PriceWidgetProvider.cs` L23 carries `[BroadcastReceiver(..., Name = "com.sahkonhinta.widget.PriceWidgetProvider")]`, which is why the launcher keeps the placed widget after an upgrade install. `Platforms\Android\WidgetUpdateService.cs` L12 (`public class WidgetUpdateWorker : Worker`) has **no** `[Register]` and no `Name =` — and neither did the legacy file (verified: the legacy `WidgetUpdateService.cs` has the same bare declaration at its L12). So in both apps the worker's Java name is the Android-callable-wrapper name, which is "the MD5SUM of the assembly-qualified name of the type" (Xamarin.Android ≥ 5.1, same rule in .NET for Android; docs: *Android Callable Wrappers*, *Working with the Android Manifest*). The assembly name changes in this migration:
+
+| | assembly name | source |
+|---|---|---|
+| legacy | `Sahkonhinta_App.Android` | `Sahkonhinta App.Android.csproj` L10 `<AssemblyName>` |
+| MAUI | `SahkoSpot` | no `<AssemblyName>` in `SahkoSpot.csproj`, so it is the project file name |
+
+Same namespace, same class name, different assembly ⇒ **different md5 package for the worker's callable wrapper**.
+
+What is *not* a problem: `MainActivity`, `MainApplication` and `BootReceiver` are also unpinned/md5-named, but their manifest entries are regenerated inside the new APK, so they are consistent by construction. Nothing in the manifest or in a `PendingIntent` names the worker.
+
+What might be: the worker's class name is *stored* in two places that both survive an upgrade install — WorkManager's own Room database, and the OS `JobScheduler` job that WorkManager registers (`SystemJobService` + the worker class). If the persisted row still names the old md5 class, the 15-minute widget refresh can die right after the update, and the obvious healing path does not work: `WidgetUpdateScheduler.ScheduleWidgetUpdates` calls `EnqueueUniquePeriodicWork(WorkTag, ExistingPeriodicWorkPolicy.Keep, …)` (`WidgetUpdateService.cs` L65-68), and `Keep` means "leave the existing request alone" — so opening the app or the `ACTION_MY_PACKAGE_REPLACED` broadcast keeps the stale request instead of replacing it.
+
+**Status: hypothesis, not a measured failure.** This is a Part F device check, not a code change: run `part-f-checks.ps1` probe **3c** (`dumpsys jobinfo` filtered to this package / `md5` / `WidgetUpdateWorker`) after the upgrade install, then confirm `widget_updated` in probe 3 keeps advancing on its own over a 15-minute window with the app closed, with the logcat filter that probe prints. If it is clean, nothing to do.
+
+**If it is broken, the minimal fix** is one word: `ExistingPeriodicWorkPolicy.Keep` → `Replace` at `WidgetUpdateService.cs` L67. That re-registers the request with the current class name and makes any future rename self-healing. The alternative — `[Register("com.sahkonhinta.widget.WidgetUpdateWorker", …)]` on the class — looks tidier (it matches the CLAUDE.md worker id) but does **not** heal an already-persisted stale row, and it adds a new id that can never change again. Prefer `Replace`; do not make either change before probe 3c has been read, because a speculative edit here is exactly the kind of Stage-3 drift the parity check exists to catch.
