@@ -71,7 +71,12 @@ namespace Sahkonhinta_App
 
             // Delay the data fetch to happen after page is displayed
             // Stage 2: Xamarin.Forms.Device.BeginInvokeOnMainThread -> the page's
-            // dispatcher (MAUI's IDispatcher, guaranteed non-null on a Page).
+            // dispatcher. BindableObject's ctor captures the current thread's
+            // dispatcher (this page is built on the main looper), and the
+            // FindDispatcher() fallback throws instead of returning null, so this
+            // is never null; on Android Dispatch is always a Handler.Post, so the
+            // fetch stays deferred exactly as before. Verified at MAUI 9.0.111 and
+            // 10.0.130 — IMPLEMENTATION.md H19. No MAUI 10 change needed here.
             Dispatcher.Dispatch(async () => {
                 await Task.Delay(100); // Small delay to ensure UI is ready
                 await FetchJsonDataAsync();
