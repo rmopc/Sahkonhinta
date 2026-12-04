@@ -473,7 +473,9 @@ Commit: `stage-3: move the widget, notification and WorkManager layer into the M
 
 Commit: `stage-4: preserve fi-FI UI-thread culture and the notification-permission flow`.
 
-**USER CHECK:** kill the app and reboot the phone; at the next hour boundary the widget, notification and status-bar number update without opening the app; **confirm the widget's decimal separator and the status-bar icon glyph are unchanged from today** (D2 keeps them unchanged; if they changed, the culture leaked process-wide and F19's placement is wrong); confirm the HINNAT list still shows `fi-FI` number/currency formatting on first launch (this is what the `SetLocale` ordering fix protects).
+**As executed (2026-12-04):** all three items were already in the tree when Stage 3 was committed — `SetLocale()` runs before `base.OnCreate` and `MauiProgram.CreateMauiApp()` pins `CurrentCulture`/`CurrentUICulture` (no `DefaultThreadCurrentCulture`, nothing in `MainApplication`); the POST_NOTIFICATIONS flow keeps request code 1001 and the `Tiramisu` guard with the "why not MAUI's `Permissions` API" comment; and the `[Register(DoNotGenerateAcw)]` fallback was **not** needed, because `Name = "com.sahkonhinta.widget.PriceWidgetProvider"` is on the class (F21). So the Stage 4 commit is the verification runbook (Part F, rewritten for the paths on this machine, plus the two new probes below) and these notes.
+
+**USER CHECK:** kill the app and reboot the phone; at the next hour boundary the widget, notification and status-bar number update without opening the app; **confirm the widget's decimal separator and the status-bar icon glyph are unchanged from today** (D2 keeps them unchanged; if they changed, the culture leaked process-wide and F19's placement is wrong); confirm the HINNAT list still shows `fi-FI` number/currency formatting on first launch (this is what the `SetLocale` ordering fix protects). Then run the two probes Part F added: the `<float>` element type of `TaxPercentage`/`SpotProvision` in `<pkg>_preferences.xml` (F24), and the `0.37` spot-provision parse probe, which is the only test that can actually see the culture on a Finnish-language phone (`SpotProvision` must come back as `37`, exactly as the released app stores it today).
 
 ### Stage 5 — UI parity pass (deferred items land here)
 
@@ -560,6 +562,11 @@ $apk  = Get-ChildItem "SahkoSpot\bin\Debug\net9.0-android35.0\*-Signed.apk" | Se
 # 2. the settings container (F1): the file must be <pkg>_preferences.xml with TaxPercentage/SpotProvision
 & $adb shell run-as $pkg ls shared_prefs
 & $adb shell run-as $pkg cat "shared_prefs/${pkg}_preferences.xml"
+#    Record the XML *element name* of the two keys, not just the value: a legacy double written by
+#    Xamarin.Essentials 1.7 appears as <float name="TaxPercentage" value="1.24" />. If it ever
+#    showed up as <string ...>, MAUI's Get(key, double) (which calls getFloat) would throw
+#    ClassCastException on first read - SettingsStore would need a string-tolerant read. F24 says
+#    both implementations use PutFloat, so <float> is what is expected; this is the one-line proof.
 #    and the widget's own cache container, which must survive the upgrade untouched:
 & $adb shell run-as $pkg cat shared_prefs/SahkoHintaWidgetPrefs.xml
 
@@ -579,7 +586,16 @@ $apk  = Get-ChildItem "SahkoSpot\bin\Debug\net9.0-android35.0\*-Signed.apk" | Se
 
 # 6. widget / worker / notification / crash logs
 & $adb logcat -s SahkoWidget SahkoHinta WorkManager MONO AndroidRuntime
+
+# 7. the fi-FI culture probe (F19) - the only check that can actually see the culture, because the
+#    phone's own locale is fi-FI so every decimal comma looks right either way.
+#    In ASETUKSET type 0.37 into the spot-provision field and tab out, then read the stored value:
+& $adb shell run-as $pkg cat "shared_prefs/${pkg}_preferences.xml"
+#    SpotProvision = 37    -> fi-FI is active (dot = thousands separator): legacy behaviour, correct
+#    SpotProvision = 0.37  -> the culture was NOT set before the page parsed it: F19 fix broken
 ```
+
+The culture probe looks like a bug because it is one, faithfully carried over: `OnEntryUnfocused` parses with the thread culture but then validates with `Regex.IsMatch(text, @"[0-9]+(\.[0-9]*)?$")`, so a comma input always raises the "Anna numeroarvot kahden desimaalin tarkkuudella" alert and a dot input is stored with the dot read as a thousands separator. That is what the released app does today, and it is the reason `SetLocale()` has to run before the page exists: with the wrong culture the *stored number* changes (37 vs 0.37), which is a settings-corrupting difference rather than a cosmetic one. Do not fix it during the migration — it belongs in a separate post-migration change (Stage 5 note).
 
 The plan's device checklist stays valid; add these four: merged manifest shows the **unchanged** receiver name `com.sahkonhinta.widget.PriceWidgetProvider`; `shared_prefs` filename unchanged before/after Stage 2; no new `SecurityException` from the raised `targetSdk`; the settings snapshot equals the recorded values after every stage.
 
@@ -708,3 +724,16 @@ All of this was verified by reading the installed SDK/MSBuild files and the ship
 3. Receiver identity: pinned by `Name="com.sahkonhinta.widget.PriceWidgetProvider"` (F21), so the `[Register(DoNotGenerateAcw)]` fallback in Stage 4's plan row is not needed — Part F step 3 confirms it from the merged manifest.
 
 Nothing else changed in Stage 4, so its commit is the verification runbook (Part F, rewritten for the paths that exist on this machine) plus these notes.
+
+### H9 Stage 4 record, the culture probe (F27), and what Stage 5 still owes
+
+**F27 — the culture can only be tested by the settings-entry parse quirk, and that quirk must be preserved.** `MainPage.OnEntryUnfocused` parses the spot-provision field with the *thread* culture (`double.TryParse` / `double.Parse`) and then validates it with `Regex.IsMatch(text, @"[0-9]+(\.[0-9]*)?$")`, i.e. it demands a dot while the culture's decimal separator is a comma. Consequences on the Finnish phone the app ships to: `0,37` always raises the "Anna numeroarvot kahden desimaalin tarkkuudella" alert, and `0.37` is accepted but stored as **37** (the dot read as a thousands separator). That is what the released build does today, so it is kept — but it is also the only *observable* test of the F19 placement, because every decimal comma in the UI looks correct either way on a fi-FI device. Part F step 7 is that probe: type `0.37`, leave the field, `cat` the prefs file, expect `SpotProvision` = `37`. If it reads `0.37`, the page was built before the culture was set and the F19 fix is not working. Fixing the quirk itself is a post-migration change, not a migration step.
+
+**Re-verified toolchain (needed after every VS update):** `.NET SDK 9.0.321`; workloads `maui-windows 9.0.111/9.0.100`, `android 35.0.78/9.0.100` (plus `ios`/`maccatalyst 26.0.9752`, unused) from VS 17.14.37906.3. So the MAUI 9 band is still the ceiling here and **Stage 5b stays blocked** on the VS Installer (10-band workloads) plus `sdkmanager "platforms;android-36" "build-tools;36.0.0"`.
+
+**Two Stage 5 plan items are already settled, and one is now provably unnecessary:**
+- Item 1 (bottom tab bar) needs **no work**: `Microsoft.Maui.Controls.dll` 9.0.111 (`lib/net9.0-android35.0`, string-probed) contains `ToolbarPlacement`/`SetToolbarPlacement`, i.e. the AndroidSpecific `TabbedPage` attached property exists, and `MainPage.xaml` line 5 declares that exact xmlns with `ToolbarPlacement="Bottom"`. No Shell conversion.
+- Item 2 (`CharacterSpacing` in em) is a visual comparison on device, not a code change.
+- Items 3 and 4 (`Frame`→`Border`, `ListView`→`CollectionView`, shared tercile palette, dropping the `ContainsKey` guards) stay optional and are deliberately *not* done while the migration itself is unverified.
+
+**What the developer has to do now:** build `SahkoSpot` in Visual Studio (Debug, the device that carries the Play build), then run Part F steps 1-7 and report the six recorded values — `versionCode=2 versionName=1.1 targetSdk=35`, the merged `<application android:theme>`, the receiver class name, the two prefs files with their element types, the `SpotProvision` probe result, and whether the widget survived the upgrade install. If VS reports compile errors, paste them: Stages 1-4 were written without any build (ground rule 1), so the first real compile is itself a verification step.
