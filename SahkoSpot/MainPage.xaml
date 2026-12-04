@@ -1,0 +1,44 @@
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="Sahkonhinta_App.MainPage"
+             Padding="20">
+
+    <!-- Stage 1 scaffold page: deliberately minimal, and it shows the things the
+         Stage 1 USER CHECK has to prove — that the package identity is unchanged
+         (F5: package/version/SDK levels now come from MSBuild properties, not the
+         manifest) and that the legacy settings are still readable after the upgrade
+         install (F1/F2). The real HINNAT/ASETUKSET UI moves in at Stage 2. -->
+    <ScrollView>
+        <VerticalStackLayout Spacing="12">
+
+            <Label
+                Text="SähköSpot — MAUI scaffold (Stage 1)"
+                FontSize="22"
+                SemanticProperties.HeadingLevel="Level1" />
+
+            <Label
+                Text="No migrated UI yet: this page only reports identity and settings."
+                Opacity="0.7" />
+
+            <Label x:Name="PackageLabel" Text="package: –" />
+            <Label x:Name="VersionLabel" Text="version: –" />
+            <Label x:Name="SdkLabel" Text="minSdk / targetSdk: –" />
+            <Label x:Name="PlatformLabel" Text="android: –" />
+            <Label x:Name="PermissionLabel" Text="POST_NOTIFICATIONS: –" />
+
+            <BoxView HeightRequest="1" Color="#888888" />
+
+            <Label x:Name="TaxLabel" Text="TaxPercentage: –" />
+            <Label x:Name="ProvisionLabel" Text="SpotProvision: –" />
+
+            <!-- The same two keys read through the raw Android SharedPreferences API,
+                 which is what proves F1 (Xamarin.Essentials and MAUI really do share one
+                 file) and shows the XML type each value is stored as. -->
+            <Label x:Name="PrefsFileLabel" Text="prefs file: –" />
+            <Label x:Name="RawPrefsLabel" Text="" FontSize="12" />
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>

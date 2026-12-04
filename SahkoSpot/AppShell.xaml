@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Shell x:Class="Sahkonhinta_App.AppShell"
+       xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+       xmlns:local="clr-namespace:Sahkonhinta_App"
+       Title="SähköSpot">
+
+    <!-- Stage 1 placeholder. The real UI is a TabbedPage (HINNAT + ASETUKSET); it moves in at
+         Stage 2, and whether it stays a TabbedPage or becomes a Shell TabBar is the D3 call. -->
+    <ShellContent
+        Title="SähköSpot"
+        ContentTemplate="{DataTemplate local:MainPage}"
+        Route="MainPage" />
+
+</Shell>

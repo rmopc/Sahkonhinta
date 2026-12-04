@@ -1,0 +1,29 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:installLocation="auto">
+	<!--
+	  Stage 1 version: template manifest, pre-reconciled with the legacy one
+	  (Sähköhinta App.Android/Properties/AndroidManifest.xml). Stage 3 replaces it when the
+	  native layer moves in.
+
+	  Deliberately NOT written here, because .NET for Android generates them from the csproj
+	  and hand-written values are ignored or cause XA4211/XA1006 (finding F5):
+	    package, android:versionCode, android:versionName,
+	    uses-sdk minSdkVersion / targetSdkVersion.
+	  They come from ApplicationId, ApplicationVersion, ApplicationDisplayVersion,
+	  SupportedOSPlatformVersion and TargetPlatformVersion in SahkoSpot.csproj.
+
+	  The widget receiver is registered by [BroadcastReceiver]/[MetaData] attributes on
+	  PriceWidgetProvider with the stable name com.sahkonhinta.widget.PriceWidgetProvider, so
+	  it needs no hand-written <receiver> entry here (same as the legacy project).
+	-->
+	<application android:allowBackup="true" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round" android:supportsRtl="true"></application>
+	<!-- allowBackup="true" matches the legacy build, which never set the attribute and so got
+	     the framework default (true): auto-backup of shared_prefs behaves the same before/after. -->
+
+	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+	<uses-permission android:name="android.permission.INTERNET" />
+	<!-- carried from the legacy manifest: the widget's WorkManager re-schedule at boot,
+	     and the ongoing price notification on Android 13+ -->
+	<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+</manifest>

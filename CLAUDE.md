@@ -1,0 +1,96 @@
+# SähköSpot — MAUI migration ground rules
+
+Working notes for agents in this repo. The full staged plan is in
+[IMPLEMENTATION.md](IMPLEMENTATION.md); the background/rationale is in
+[hey-as-you-might-purrfect-nebula.md](hey-as-you-might-purrfect-nebula.md).
+Stage 1's deviations from that plan are recorded in
+[IMPLEMENTATION.md → Part H](IMPLEMENTATION.md).
+
+## What this repo is
+
+SähköSpot: an Android electricity spot-price app.
+
+- `Sähköhinta App/Sähköhinta App/` — Xamarin.Forms 5 shared project (netstandard2.0). Namespace in C#: `Sahkonhinta_App`.
+- `Sähköhinta App/Sähköhinta App.Android/` — Xamarin.Android host + home-screen app widget + WorkManager scheduler + notification.
+- `Sähköhinta App/Sähköhinta App.iOS/` — abandoned since 2022, out of scope, stays in the repo but not in the solution build.
+- `SahkoSpot/` — the new .NET MAUI project (Android only, currently `net9.0-android35.0`). Folder name is ASCII on purpose: several Android/Java tooling steps fail on non-ASCII paths. The C# root namespace stays `Sahkonhinta_App` so the legacy XAML `x:Class` values survive the move.
+
+Migration runs on branch `maui-migration`. `master` keeps the last working Xamarin build.
+
+## Where the migration stands
+
+- Stage 0 (branch) and Stage 1 (MAUI scaffold + solution wiring) are committed.
+- Stages 2–4 are next and run on **MAUI 9 / targetSdk 35**, because that is what this machine can build. The **MAUI 10 / API 36 bump is its own stage** (planned as Stage 5b) and is a **release blocker**, not an optional improvement — see the Play note below.
+- The MAUI 10 upgrade is one line in `SahkoSpot/SahkoSpot.csproj`: `<TargetFramework>net10.0-android36.0</TargetFramework>`, plus the workload/platform installs.
+
+## Hard ground rules
+
+1. **The agent never builds.** No `msbuild`, no `dotnet build`, no restore-as-a-substitute-for-building. The developer compiles and deploys in Visual Studio and pastes errors back.
+2. **One commit per stage.** Commit message `stage-N: <short description>`.
+3. **Stop at each USER CHECK** in IMPLEMENTATION.md and hand back to the developer.
+4. **Use `git mv`** for file moves (file names contain Finnish characters).
+5. **The legacy Xamarin projects stay untouched and buildable until Stage 7.**
+6. Never "fix" the old project files as a side effect — `packages.config`, the `Xamarin.Forms` and `Xamarin.Essentials` 1.7.0 pins and the AndroidX pins in `Sahkonhinta App.Android.csproj` must not be bumped or removed.
+7. Google Play console work (target-API compliance, rollouts) is **out of scope**; only make the build capable of it.
+
+## IDs and data that must never change
+
+These are what keep settings, the placed home-screen widget and the update path intact.
+
+| Thing | Value |
+|---|---|
+| Package/applicationId | `com.companyname.s_hk_hinta_app` |
+| Widget receiver | `com.sahkonhinta.widget.PriceWidgetProvider` |
+| Widget cache prefs | `SahkoHintaWidgetPrefs` (keys `widget_data`, `widget_updated`) |
+| Widget scheduler worker | `com.sahkonhinta.widget.WidgetUpdateWorker` |
+| Notification channel | `sahko_price_channel`, id `0xA11CE` |
+| User settings | keys `TaxPercentage`, `SpotProvision` in the *default* SharedPreferences file, i.e. `com.companyname.s_hk_hinta_app_preferences.xml` |
+| `versionCode` | 1 → 2 (must go up; do not bump it again later) |
+
+Identity and versioning now live **only** as MSBuild properties in `SahkoSpot.csproj`
+(`ApplicationId`, `ApplicationTitle`, `ApplicationVersion`, `ApplicationDisplayVersion`),
+not in `AndroidManifest.xml` — the Android SDK targets map them to
+`_AndroidPackage` / `_ApplicationLabel` / `_AndroidVersionCode` / `_AndroidVersionName`,
+and hand-writing `package`/`versionCode` in the manifest is an error (F5/XA4211).
+
+## Toolchain reality (re-verified on this machine, 2026-12-04)
+
+- Visual Studio 2022 Professional **17.14.37906.3**; `.NET SDK 9.0.321` (the old 8.0.204 was removed by the update).
+- Workloads: **`maui-windows 9.0.111`** and **`android 35.0.78`** → this machine builds **.NET MAUI 9**, i.e. `net9.0-android35.0`. MAUI 10 / `net10.0-android` is **not** installable here yet: the workload manifest bands stop at `9.0.100`, `dotnet workload install` fails offline (`NETDL001` 403, `NU1303`), and `dotnet new maui --framework net10.0` reports `NU1103`.
+- Android SDK at `C:\Program Files (x86)\Android\android-sdk`: platforms **android-31…35**, build-tools **32.0.0 + 35.0.0**, `cmdline-tools` 7.0 + 12.0, `platform-tools/adb`. **No `platforms;android-36` and no 36.x build-tools** — `net10.0-android` would fail with `XA5207` until they are installed (`sdkmanager "platforms;android-36" "build-tools;36.0.0"`).
+- JDK **17.0.14** at `C:\Program Files (x86)\Android\openjdk\jdk-17.0.14`. `ANDROID_HOME`/`JAVA_HOME` are unset; VS supplies them, plain CLI builds would need them.
+- The agent's shell is **not elevated**, so installs need the developer to accept UAC prompts.
+- Re-check after any VS update: `dotnet --list-sdks`, `dotnet workload list`, and that the platform + build-tools band matches the TFM.
+
+## Why MAUI 9 is only a way-station
+
+- **Google Play has required target API 36 for new apps and updates since 2026-08-31** (extension requests closed 2026-11-01). Targeting API 35 keeps an existing listing *available* but you cannot publish an *update* with it — so the MAUI 10 / API 36 step must land before Stage 6 (Release/Play).
+- **.NET 8 and .NET 9 both went EOL 2026-11-10**; .NET 10 LTS runs to 2028-11-14.
+- VS 2022 17.12+ can build `net10.0-android` with a non-fatal `Net10NotCompatibleWithVS17` warning, but VS 2026 is the supported IDE for MAUI 10.
+
+## File-tool note (corrected 2026-12-04)
+
+The 2026-12-03 note below is **obsolete**: `write`/`edit` now work on paths containing `ä`, and were used directly in this repo during Stage 1.
+
+> Old workaround (no longer needed): write to `C:\Users\ronie\AppData\Local\Temp\opencode\<name>` and `Copy-Item` it into place, verifying with `git diff`.
+
+## Verification commands (Part F of the plan)
+
+`adb` and `aapt` (from the Android SDK build-tools) read the *merged* manifest of the built APK:
+
+```powershell
+adb shell run-as com.companyname.s_hk_hinta_app ls shared_prefs
+adb shell pm list packages | Select-String sahkonhinta
+adb shell dumpsys package com.companyname.s_hk_hinta_app | Select-String -Pattern "versionCode|targetSdk"
+adb shell am broadcast -a android.appwidget.action.APPWIDGET_UPDATE -n com.companyname.s_hk_hinta_app/com.sahkonhinta.widget.PriceWidgetProvider
+& "<sdk>\build-tools\35.0.0\aapt.exe" dump xmltree SahkoSpot\bin\Debug\net9.0-android35.0\*-Signed.apk --file AndroidManifest.xml
+```
+
+## Known gotchas already found
+
+- `MainPage.xaml` uses `android:TabbedPage.ToolbarPlacement="Bottom"`: the current app has a **bottom** tab bar, not a top one. MAUI's `TabbedPage` still honours that platform-specific attribute, so no Shell conversion is needed — and `TabbedPage` **throws** if Shell is active, so `AppShell` must be deleted when `MainPage` is ported.
+- `PriceDataService`'s shared `HttpClient` relies on `AndroidHttpClientHandlerType` in the legacy Android csproj; that property is not supported in current .NET for Android — the MAUI project keeps native TLS via the default `UseNativeHttpHandler` (and the code comment must be updated).
+- `styles.xml`'s `MainTheme` inherits `MainTheme.Base`, which only exists in Xamarin.Android — it must be merged with the MAUI-generated theme (Stage 3).
+- Xamarin.Essentials 1.7.x and MAUI's `Preferences` both use `PreferenceManager.GetDefaultSharedPreferences()`, so settings continuity is expected — but only `TaxPercentage` and `SpotProvision` are at stake. MAUI 9 exposes only **static** `Preferences.Get/Set/ContainsKey` (there is no `Preferences.Default`); the planned `SettingsStore` wrapper is where any difference gets absorbed.
+- Because the package id is unchanged, MAUI builds are **upgrade installs** of the Play build. Debug-keystore vs Play App Signing gives `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and clearing app data wipes settings before they can be proven preserved.
+- The MAUI 9 template puts the theme/icon/splash resources under `Resources/` (`MauiIcon`, `MauiSplashScreen`, `@mipmap/appicon`); the legacy `icon.png`/`ic_stat_icon*`/`presplash` move in at Stage 3, which is why the template resources are kept until then.

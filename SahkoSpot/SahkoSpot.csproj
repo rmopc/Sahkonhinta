@@ -1,0 +1,87 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!--
+	  Stage 1 of the Xamarin.Forms -> .NET MAUI migration (see IMPLEMENTATION.md, Part D).
+	  Android only: the iOS project has been dead since 2022 and Windows/Tizen were never shipped.
+
+	  Toolchain reality on this machine (checked 2026-12-04): Visual Studio 17.14.37906.3 with
+	  .NET SDK 9.0.321 and the maui-windows 9.0.111 / android 35.0.78 workloads. The highest
+	  installable MAUI band is therefore MAUI 9 / API 35, so the TFM is net9.0-android35.0 and
+	  not the net10.0-android the plan names. Moving to MAUI 10 is this one line plus the
+	  ".NET Multi-platform App UI development" workload at band 10.x (Visual Studio Installer);
+	  nothing else in this project is expected to change for that bump.
+	-->
+	<PropertyGroup>
+		<TargetFramework>net9.0-android35.0</TargetFramework>
+
+		<OutputType>Exe</OutputType>
+		<!-- D6: keep the legacy namespace so the moved files keep their x:Class/namespaces.
+		     The project and folder names stay ASCII (SahkoSpot): several Android/Java tooling
+		     steps fail on non-ASCII paths. -->
+		<RootNamespace>Sahkonhinta_App</RootNamespace>
+		<UseMaui>true</UseMaui>
+		<SingleProject>true</SingleProject>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<!-- The ported Xamarin code predates nullable reference types (plan Part D, Stage 1). -->
+		<Nullable>disable</Nullable>
+
+		<!-- Display name -> merged manifest android:label. The legacy build put
+		     "SähköSpot.Android" on <application> and "SähköSpot" on the activity; the
+		     activity label is what the launcher showed, and that is what we keep. -->
+		<ApplicationTitle>SähköSpot</ApplicationTitle>
+
+		<!-- App Identifier: never change. This package id is what keeps the Play install,
+		     the home-screen widget the user already placed, and the user's SharedPreferences
+		     working across the upgrade (CLAUDE.md "IDs and data that must never change"). -->
+		<ApplicationId>com.companyname.s_hk_hinta_app</ApplicationId>
+
+		<!-- Versions: versionCode goes 1 (Play build) -> 2 (this migration). Do not bump
+		     it again after Stage 1: the upgrade-install test in F2 depends on these values. -->
+		<ApplicationDisplayVersion>1.1</ApplicationDisplayVersion>
+		<ApplicationVersion>2</ApplicationVersion>
+
+		<!-- Android SDK levels. minSdk 31 matches the legacy uses-sdk element; targetSdk
+		     follows the TFM band (API 35) because .NET for Android ignores a hand-written
+		     android:targetSdkVersion (finding F5). MAUI 9 opts out of the Android 15
+		     edge-to-edge enforcement by default (maui_edgetoedge_optout="true" in
+		     Maui.MainTheme.Base), so targetSdk 35 does not by itself re-lay-out the UI. -->
+		<SupportedOSPlatformVersion>31.0</SupportedOSPlatformVersion>
+		<TargetPlatformVersion>35.0</TargetPlatformVersion>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- App Icon -->
+		<!-- D7 (deferred to Stage 3, deliberately): the plan drops the template icon/splash,
+		     because launcher identity comes from the migrated mipmap-* resources and
+		     [Activity(Icon = "@mipmap/icon")]. Keeping the template pair until Stage 3 keeps
+		     every stage buildable — the manifest below still points at @mipmap/appicon. -->
+		<MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#512BD4" />
+
+		<!-- Splash Screen -->
+		<MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#512BD4" BaseSize="128,128" />
+
+		<!-- Images: the template's Resources\Images folder (dotnet_bot.png) was deleted in
+		     Stage 1, and the legacy drawables land in Platforms\Android\Resources\drawable
+		     (Stage 3), so there is no MauiImage glob here. -->
+
+		<!-- Custom Fonts (the template's OpenSans pair for now; the six Space Grotesk / Inter
+		     aliases arrive with Stage 2 and MauiProgram.ConfigureFonts) -->
+		<MauiFont Include="Resources\Fonts\*" />
+
+		<!-- Raw Assets (also remove the "Resources\Raw" prefix) -->
+		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+		<PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="9.0.8" />
+		<!-- Same version the legacy shared project used (F11: Microsoft.CSharp is deliberately
+		     not carried, it was a netstandard2.0-only shim). -->
+		<PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
+		<!-- Needed by the widget's WorkManager scheduler (Stage 3). F10: this is the only
+		     AndroidX package that gets a pin; the legacy AndroidX.Core/Lifecycle pins stay
+		     behind, MAUI's own AndroidX graph is authoritative. -->
+		<PackageReference Include="Xamarin.AndroidX.Work.Runtime" Version="2.9.0" />
+	</ItemGroup>
+
+</Project>

@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sahkonhinta App.iOS", "Säh
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Sahkonhinta App", "Sähköhinta App\Sähköhinta App\Sahkonhinta App.csproj", "{3A5820FB-C349-4E64-931B-DF5A7E1CA79D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SahkoSpot", "SahkoSpot\SahkoSpot.csproj", "{6B367B6D-244E-4232-B254-A5C1D9051B5F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -73,6 +75,24 @@ Global
 		{3A5820FB-C349-4E64-931B-DF5A7E1CA79D}.Release|iPhoneSimulator.ActiveCfg = Release|Any CPU
 		{3A5820FB-C349-4E64-931B-DF5A7E1CA79D}.Release|iPhoneSimulator.Build.0 = Release|Any CPU
 		{3A5820FB-C349-4E64-931B-DF5A7E1CA79D}.Release|iPhoneSimulator.Deploy.0 = Release|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Debug|iPhone.ActiveCfg = Debug|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Debug|iPhone.Build.0 = Debug|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Debug|iPhone.Deploy.0 = Debug|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Debug|iPhoneSimulator.ActiveCfg = Debug|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Debug|iPhoneSimulator.Build.0 = Debug|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Debug|iPhoneSimulator.Deploy.0 = Debug|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Release|Any CPU.Deploy.0 = Release|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Release|iPhone.ActiveCfg = Release|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Release|iPhone.Build.0 = Release|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Release|iPhone.Deploy.0 = Release|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Release|iPhoneSimulator.ActiveCfg = Release|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Release|iPhoneSimulator.Build.0 = Release|Any CPU
+		{6B367B6D-244E-4232-B254-A5C1D9051B5F}.Release|iPhoneSimulator.Deploy.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
