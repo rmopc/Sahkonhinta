@@ -3,8 +3,12 @@ using Android.Runtime;
 
 namespace Sahkonhinta_App;
 
-// Stage 1: template application class. Stage 4 adds the culture initialisation here (D2),
-// which is the MAUI equivalent of the legacy MainActivity.SetLocale() call.
+// Stage 1: template application class, kept as-is on purpose. Decision D2: the fi-FI culture
+// stays exactly where the legacy app sets it — MainActivity.SetLocale(), i.e. the UI thread
+// only (MainActivity.cs lines 47-56) — so nothing about formatting changes on upgrade. A
+// process-wide CultureInfo.DefaultThreadCurrentCulture here would also re-culture the WorkManager
+// worker thread, which is a behaviour change we are not taking during the migration.
+// See IMPLEMENTATION.md Part B D2 + Part H D2.
 [Application]
 public class MainApplication : MauiApplication
 {

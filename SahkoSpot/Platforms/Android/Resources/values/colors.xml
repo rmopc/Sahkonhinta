@@ -1,6 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Stage 1: these are the legacy app's own values (Sähköhinta App.Android/Resources/values/
+  colors.xml), written here instead of being copied at Stage 3, because this is the only
+  native colors.xml the MAUI project can have - two files of the same name in the same
+  resource folder would be a duplicate-resource error.
+
+  MAUI 9's own theme reads exactly these three keys: the shipped Microsoft.Maui.aar defines
+  Maui.MainTheme.Base with parent Theme.MaterialComponents.DayNight and maps
+  colorPrimary / colorPrimaryDark / colorAccent from here, so with these values the Stage 1
+  diagnostic app already shows the Aurora colours of the released app
+  (see IMPLEMENTATION.md F13). `launcher_background` is used by the adaptive launcher icon
+  that moves in at Stage 3 (mipmap-anydpi-v26).
+-->
 <resources>
-    <color name="colorPrimary">#512BD4</color>
-    <color name="colorPrimaryDark">#2B0B98</color>
-    <color name="colorAccent">#2B0B98</color>
+  <color name="launcher_background">#04060C</color>
+  <color name="colorPrimary">#0D1224</color>
+  <color name="colorPrimaryDark">#04060C</color>
+  <color name="colorAccent">#38BDF8</color>
 </resources>

@@ -19,6 +19,13 @@ namespace Sahkonhinta_App.Services
         public const string ProvisionKey = "SpotProvision";
 
         // Xamarin.Essentials named containers were stored in "<package>.xamarinessentials".
+        // Verified against the shipped assemblies (9.0.111 / Essentials 1.7.0): both implementations
+        // pass the container name straight to Context.GetSharedPreferences(name), so the container
+        // name IS the .xml file name - which is why asking MAUI for this exact string reads the
+        // Essentials file. MAUI's default container is AndroidX
+        // PreferenceManager.GetDefaultSharedPreferences() (the "<package>_preferences" file), and
+        // its Android Preferences implementation writes numbers with PutFloat/GetFloat - the same
+        // native type Essentials 1.7 used for a double, so the values round-trip unchanged.
         static string LegacyContainer => $"{AppInfo.Current.PackageName}.xamarinessentials";
 
         /// <summary>

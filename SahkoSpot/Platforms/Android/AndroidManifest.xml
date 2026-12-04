@@ -1,29 +1,43 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" android:installLocation="auto">
 	<!--
-	  Stage 1 version: template manifest, pre-reconciled with the legacy one
-	  (Sähköhinta App.Android/Properties/AndroidManifest.xml). Stage 3 replaces it when the
-	  native layer moves in.
+	  Stage 3: this is the legacy manifest (Sähköhinta App.Android/Properties/AndroidManifest.xml)
+	  reconciled for .NET MAUI / .NET for Android. Parity is judged against that file, and it is a
+	  shorter manifest than one might expect: exactly four permissions, no WAKE_LOCK, no
+	  FOREGROUND_SERVICE, no <uses-library>, and <application> carries only label + theme
+	  (no icon/roundIcon/supportsRtl/allowBackup). The activity icon and label come from the
+	  [Activity] attribute on MainActivity instead.
 
-	  Deliberately NOT written here, because .NET for Android generates them from the csproj
-	  and hand-written values are ignored or cause XA4211/XA1006 (finding F5):
-	    package, android:versionCode, android:versionName,
-	    uses-sdk minSdkVersion / targetSdkVersion.
+	  Deliberately NOT written here, because .NET for Android generates them from the csproj and
+	  hand-written values are ignored or are errors (finding F5, and XA4211 for hand-written
+	  <uses-sdk>):
+	    package, android:versionCode, android:versionName, uses-sdk minSdkVersion / targetSdkVersion.
 	  They come from ApplicationId, ApplicationVersion, ApplicationDisplayVersion,
 	  SupportedOSPlatformVersion and TargetPlatformVersion in SahkoSpot.csproj.
 
-	  The widget receiver is registered by [BroadcastReceiver]/[MetaData] attributes on
-	  PriceWidgetProvider with the stable name com.sahkonhinta.widget.PriceWidgetProvider, so
-	  it needs no hand-written <receiver> entry here (same as the legacy project).
-	-->
-	<application android:allowBackup="true" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round" android:supportsRtl="true"></application>
-	<!-- allowBackup="true" matches the legacy build, which never set the attribute and so got
-	     the framework default (true): auto-backup of shared_prefs behaves the same before/after. -->
+	  Not written here either, because the C# attributes register them (exactly as in the legacy
+	  project, which also has no <receiver> elements):
+	    com.sahkonhinta.widget.PriceWidgetProvider  -> [BroadcastReceiver(Name=...)] + [IntentFilter]
+	                                                  + [MetaData("android.appwidget.provider", ...)]
+	    com.sahkonhinta.widget.BootReceiver         -> [BroadcastReceiver] + [IntentFilter] in WidgetUpdateService.cs
+	    the launcher activity                       -> [Activity(MainLauncher=true)] on MainActivity
 
+	  Two deliberate differences from the legacy file:
+	    - <application android:label="SähköSpot.Android"> is kept verbatim even though MAUI also
+	      generates a "SähköSpot" app_name string from <ApplicationTitle>: the legacy app's
+	      application label was this string, and the launcher entry is titled by the activity label
+	      ("SähköSpot"), which MainActivity's [Activity(Label=...)] keeps. app_name is left unused
+	      rather than silently renaming the app in Settings > Apps.
+	    - There is no android:name on <application>. The legacy project had no [Application] class at
+	      all; MAUI requires one (MainApplication : MauiApplication), so the merged manifest gains
+	      android:name for it automatically. That is expected, not a regression.
+	  The merged manifest also gains whatever the MAUI/AndroidX aars contribute (for example
+	  androidx.startup's InitializationProvider, and android:exported flags that .NET for Android
+	  now requires on the receivers). Part F step 2 dumps the merged result to check exactly that.
+	-->
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 	<uses-permission android:name="android.permission.INTERNET" />
-	<!-- carried from the legacy manifest: the widget's WorkManager re-schedule at boot,
-	     and the ongoing price notification on Android 13+ -->
 	<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+	<application android:label="SähköSpot.Android" android:theme="@style/MainTheme" />
 </manifest>

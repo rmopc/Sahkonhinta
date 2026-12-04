@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+
+  <!-- Stage 3 (D8): parent changed from "MainTheme.Base" to "Maui.MainTheme.NoActionBar".
+       "MainTheme.Base" was a Xamarin.Android theme that does not exist in MAUI. The MAUI aar
+       does ship Xamarin.Forms compatibility aliases (MainTheme, MainTheme.Base,
+       MainTheme.NoActionBar -> Maui.MainTheme*), but their base Maui.MainTheme KEEPS the native
+       action bar, so inheriting the alias would add an ActionBar this app never had.
+       Maui.MainTheme.NoActionBar is what the MAUI template effectively uses
+       (Maui.SplashTheme -> Maui.MainTheme.NoActionBar): no action bar, plus MAUI's button,
+       checkbox, alert-dialog and edge-to-edge-opt-out settings are inherited. The edge-to-edge
+       opt-out (res/values-v35 in the aar: "android:windowOptOutEdgeToEdgeEnforcement" =
+       "?attr/maui_edgetoedge_optout", default true in Maui.MainTheme.Base) is inherited too,
+       which is what keeps the layout metrics on Android 15 the same as the legacy Xamarin build. -->
+  <style name="MainTheme" parent="Maui.MainTheme.NoActionBar">
+    <!-- Aurora design system (oljemark.net): midnight background, sky accent -->
+    <item name="colorPrimary">@color/colorPrimary</item>
+    <!-- colorPrimaryDark is used for the status bar -->
+    <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
+    <!-- colorAccent tints widgets (switches, entry underlines, etc.) -->
+    <item name="colorAccent">@color/colorAccent</item>
+    <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
+    <item name="android:windowBackground">@color/colorPrimaryDark</item>
+  </style>
+</resources>

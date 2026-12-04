@@ -44,14 +44,23 @@ Keep the Play build installed on a *second* device so you always have a referenc
 
 I read the current `Microsoft.Maui.Controls.TabbedPage` source: no `[Obsolete]`, full handler support (`ITabbedView`), `BarBackgroundColor` / `BarTextColor` / `SelectedTabColor` / `UnselectedTabColor` all present with the same bindable properties. No Shell rewrite is needed for Stage 2.
 
-### F4 ⚠️ …but bottom tab placement has no equivalent
+### F4 ✅ ~~bottom tab placement has no equivalent~~ — **corrected during Stage 1: it does, and Stage 2 keeps it**
 
-`android:TabbedPage.ToolbarPlacement="Bottom"` (MainPage.xaml line 5–6) is a Xamarin.Forms Android-specific attached property. There is no MAUI equivalent on `TabbedPage`: MAUI's `TabbedPage` on Android puts the tab strip at the **top**. So Stage 2 will visually regress the tab bar position unless we decide otherwise. Options (decision **D3**):
+The original finding was wrong. `android:TabbedPage.ToolbarPlacement="Bottom"` (`MainPage.xaml` lines 5–6) survives MAUI with a **one-line namespace change**:
 
-- **A — accept top bar in Stage 2** (cheapest, keeps the migration diff honest), then convert to a bottom bar as a separate Stage 5b: either Shell with a `TabBar` (bottom by default on Android) or a hand-built bottom bar inside one `ContentPage`.
-- **B — convert to Shell `TabBar` during Stage 2** (one jump to the final look, but mixes a UI redesign into a migration commit).
+- `Microsoft.Maui.Controls.xml` (MAUI 9.0.111, `lib/net9.0-android35.0`) contains `Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific.TabbedPage.ToolbarPlacementProperty` plus `Get/SetToolbarPlacement` — the same attached-property shape as Xamarin.Forms.
+- The upstream sample at tag `9.0.111`, `src/Controls/samples/Controls.Sample/Pages/PlatformSpecifics/Android/AndroidTabbedPageSwipePage.xaml`, writes exactly the XAML we need:
 
-Recommendation: **A**.
+  ```xml
+  xmlns:android="clr-namespace:Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific;assembly=Microsoft.Maui.Controls"
+  android:TabbedPage.ToolbarPlacement="Bottom"
+  ```
+
+- The mechanism is intact: `src/Controls/src/Core/Platform/Android/TabbedPageManager.cs:85` — `IsBottomTabPlacement => Element.OnThisPlatform().GetToolbarPlacement() == ToolbarPlacement.Bottom` — and line 139 ff. then builds a `BottomNavigationView` instead of a `TabLayout` in an `AppBarLayout`.
+
+So the legacy line 5 is rewritten to the `Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific` clr-namespace and line 6 is kept **character-for-character**. No Shell conversion, no visual regression (decision **D3**).
+
+Ground truth for what the tab bar looks like today: `Screenshot_20230109-145613.jpg` at the repo root — `HINNAT | ASETUKSET` sit at the **bottom**, and there is **no** native ActionBar anywhere in the window (the big `SähköSpot` heading is page content, it starts at the very top). That screenshot is what settles D8.
 
 ### F5 ⚠️ targetSdk 34 cannot be held by editing the manifest
 
@@ -69,6 +78,19 @@ So the plan's "keep `targetSdkVersion=34` in the manifest" is not a supported me
 
 Whatever we pick, Stage 1's USER CHECK must include reading the build output for `XA1006`/`XA4211` and dumping the merged manifest (Part F) so the decision is based on the APK we shipped, not on the file we edited.
 
+**D1 outcome (Stage 1, 2026-12-04): B, one band down.** The only workload on this machine is `android 35.0.78` / `maui-windows 9.0.111` (.NET SDK 9.0.321 — the old 8.0.204 was removed by a VS update), so Stage 1 is `net9.0-android35.0` + `SupportedOSPlatformVersion 31.0` = **minSdk 31, targetSdk 35**, i.e. the legacy minSdk is preserved exactly and the target moves 34 → 35. The MAUI 10 / `net10.0-android36.0` step could not be installed here at all (see Part H addendum), so it is now **Stage 5b** and a release blocker before Stage 6, because Google Play has required target API 36 for updates since 2026-08-31.
+
+**Edge-to-edge is not a Stage 3 problem — MAUI 9 already opts out (verified in `Microsoft.Maui.aar`).** `res/values/attr.xml` declares `maui_edgetoedge_optout`, `Maui.MainTheme.Base` sets it to `true` with the comment *"For .NET 9 we optout of edge to edge enforcement by default"*, and `res/values-v35/styles.xml` maps it onto the platform attribute:
+
+```xml
+<style name="Maui.MainTheme" parent="Maui.MainTheme.Base">
+  <!-- Opt out of Edge to Edge for Android 35+ -->
+  <item name="android:windowOptOutEdgeToEdgeEnforcement">?attr/maui_edgetoedge_optout</item>
+</style>
+```
+
+That only applies to a window whose theme derives from `Maui.MainTheme` — which is exactly what `MainTheme`/`MainTheme.NoActionBar`/`Maui.SplashTheme` do (F13). So targetSdk 35 keeps the legacy layout metrics, and Stage 5b's edge-to-edge work is one theme item (`<item name="maui_edgetoedge_optout">false</item>` to opt back in, or keep `true` while it stays legal) plus re-checking the status/nav-bar colours.
+
 ### F6 ⚠️ The culture instruction in the plan is self-contradicting, and the fix changes visible output
 
 `MainActivity.SetLocale()` (lines 47–56) only sets the culture **of the UI thread**. Today the widget worker, the notification and the status-bar icon run on WorkManager threads, where `CurrentCulture` is not fi-FI. So:
@@ -78,9 +100,11 @@ Whatever we pick, Stage 1's USER CHECK must include reading the build output for
 
 The plan says both "keep the culture setup exactly as is" and "also set `DefaultThreadCurrentCulture/UICulture`". Decide (decision **D2**); the honest framing in the commit message is "this is a behaviour fix, not a mechanical port". Placement matters more than the plan suggests: set it in `Platforms/Android/MainApplication.cs` → `OnCreate` (earliest code in *every* process start, including widget-only and boot starts), not only in `MainActivity`.
 
-### F7 🔎 `Color.R/G/B/A` are 0–1 doubles in Xamarin.Forms, and 0–1 floats in MAUI
+## F7 🔎 `Color.R/G/B/A` are 0–1 doubles in Xamarin.Forms, and 0–1 floats in MAUI
 
 MainPage.xaml.cs lines 469 and 485 use `new Color(barColor.R, barColor.G, barColor.B, 0.28 / 0.85)`. I checked the Xamarin.Forms source: `R/G/B/A` return 0–1 (not bytes), and the double constructor expects 0–1. MAUI's `Microsoft.Maui.Graphics.Color` is the same convention (floats 0–1). So those two lines port unchanged — no byte/float trap. Two real caveats: MAUI's `Color` is a **class**, not a struct (so `Color.Default` is gone, and a `Color` field can be `null`), and `Color.FromHex(...)` (lines 432–435, 636–639) may be spelled differently in MAUI — try `Color.FromArgb("#34D399")` first; if the compiler objects, use whatever hex parser MAUI 10 exposes. This is a five-site, compile-driven fix; note it in the Stage 2 commit message.
+
+**Settled at Stage 1 (no guessing needed).** `Microsoft.Maui.Graphics` 9.0.111 is on this machine (`C:\Program Files\dotnet\library-packs\Microsoft.Maui.Graphics.9.0.111.nupkg`) and its `Color` still has `public static Color FromHex(string)`, marked `[Obsolete("Use FromArgb instead.")] => FromArgb(hex)`. Reading the parser (`FromArgb(ReadOnlySpan<char>)`) confirms it accepts `#RGB`, `#ARGB`, `#RRGGBB` and `#AARRGGBB` — the same grammar and the same channel order as Xamarin.Forms' `Color.FromHex`, and the app only ever passes 6-digit `#RRGGBB`. **Stage 2 therefore keeps `Color.FromHex` verbatim** (a warning, zero diff); the rename to `FromArgb` is a Stage 5 tidy-up. `WithAlpha(float)` exists too if it is ever wanted.
 
 ### F8 🔎 The two settings readers disagree on defaults, and one branch is dead
 
@@ -102,9 +126,20 @@ Keep both numbers verbatim during the migration (put the default at the *call si
 
 Recommendation (decision **D5**): do not carry dead code across; note the exclusions in the Stage 2 / Stage 3 commit messages so the diff is explainable. If you prefer a pure "move everything" migration for reviewability, say so and I migrate `Price.cs` and `DateExtension.cs` too — they compile either way.
 
-### F10 🔎 `Xamarin.AndroidX` pins must not be carried into MAUI
+### F10 🔎 `Xamarin.AndroidX` pins must not be carried into MAUI — and `Work.Runtime` 2.9.0 is still the right reference
 
-The old Android csproj pins `Xamarin.AndroidX.Core 1.12.0.3`, `…Lifecycle.* 2.6.2.3` and `…Work.Runtime 2.9.0`. MAUI 10 pulls much newer transitive AndroidX versions; keeping those pins produces **NU1605 package-downgrade errors**. In the MAUI csproj reference only `Xamarin.AndroidX.Work.Runtime`, at whatever version resolves cleanly against MAUI 10 (2.10.x line).
+The old Android csproj pins `Xamarin.AndroidX.Core 1.12.0.3`, `…Lifecycle.* 2.6.2.3` and `…Work.Runtime 2.9.0`. MAUI pulls much newer transitive AndroidX versions; keeping those pins produces **NU1605 package-downgrade errors**. In the MAUI csproj reference only `Xamarin.AndroidX.Work.Runtime`.
+
+**Verified asset-group story (nuspecs read from nuget.org on 2026-12-04, packages cached in `%TEMP%\opencode\nuget`):**
+
+| Work.Runtime version | asset groups | note |
+|---|---|---|
+| 2.9.0 (the legacy pin) | `MonoAndroid12.0`, `net6.0-android31.0`, `net7.0-android33.0` | still resolves for `net9.0-android35.0` through the `net7.0-android33.0` group, and **is already in this machine's NuGet cache** → offline-safe, identical to what the legacy app runs |
+| 2.11.0 | `net8.0-android34.0`, `net10.0-android36.0` | needs a new download |
+| **2.11.2.1** | adds a **`net9.0-android35.0`** group | the version that natively matches this TFM; pulls `Xamarin.AndroidX.Core 1.19.0.1`, `Room.Runtime 2.8.4.3`, `Kotlin.StdLib 2.4.0.1` |
+| 2.12.0 | `net10.0-android36.0` only | for Stage 5b (MAUI 10) |
+
+Stage 3 therefore keeps **2.9.0** (zero new downloads, identical runtime behaviour), and Stage 5b moves to the 2.11.2.1-or-2.12 line together with the MAUI 10 bump. `dotnet add package Xamarin.AndroidX.Work.Runtime --version 2.11.2.1` if a build-time resolution problem ever appears. MAUI 9's own `Microsoft.Maui.Core` targets declare no Work dependency at all, so nothing in MAUI competes with it.
 
 ### F11 🔎 `Microsoft.CSharp` is a netstandard2.0-only dependency
 
@@ -112,7 +147,7 @@ Both old csprojs reference it because `netstandard2.0` needs it for `dynamic` (h
 
 ### F12 🔎 Three csproj properties disappear, and one legacy permission is dropped
 
-- `AndroidHttpClientHandlerType=Xamarin.Android.Net.AndroidClientHandler` is not a .NET-for-Android property; the default handler (`AndroidMessageHandler`) is native. Drop it and rewrite the explanatory comment in `PriceDataService.cs` lines 34–39, which currently justifies the *absence* of a custom handler by pointing at that property.
+- `AndroidHttpClientHandlerType=Xamarin.Android.Net.AndroidClientHandler` — **corrected during Stage 1**: the property *does* still exist in .NET for Android 9. Verified on this machine in `C:\Program Files\dotnet\packs\Microsoft.Android.Sdk.Windows\35.0.78\`: `targets\Microsoft.Android.Sdk.DefaultProperties.targets` line 10 defaults it to `Xamarin.Android.Net.AndroidMessageHandler`, `tools\Xamarin.Android.Common.targets` line 456 validates it (`_CheckAndroidHttpClientHandlerType`) and line 1750 passes `HttpClientHandlerType=@(…)` to the ACW generator. What changed is only that Xamarin.Forms-era projects had to *set* it, while .NET for Android now sets a better default (native TLS via `UseNativeHttpHandler=true`). The MAUI project therefore does **not** set it, and the `PriceDataService.cs` comment (lines 34–39) is rewritten to say what is really true. If bit-exact legacy HTTP behaviour is ever needed (a TLS-stack difference shows up in the Stage 2 network check), the one-line fallback is `<AndroidHttpClientHandlerType>Xamarin.Android.Net.AndroidClientHandler</AndroidHttpClientHandlerType>` in `SahkoSpot.csproj`.
 - Legacy `[assembly: UsesPermission(...)]` in Android `Properties/AssemblyInfo.cs` contributes to the merged manifest, so the installed APK likely also carries `WRITE_EXTERNAL_STORAGE`. MAUI declares permissions only in the manifest, so after the migration the permission set shrinks to the four in `AndroidManifest.xml`. Harmless, but it means the merged manifests will not be identical — don't chase that difference.
 - `android:package`, `android:versionCode`, `android:versionName` and the whole `<uses-sdk>` element move out of the manifest into MSBuild properties (`ApplicationId`, `ApplicationVersion`, `ApplicationDisplayVersion`, `SupportedOSPlatformVersion`).
 
@@ -131,8 +166,8 @@ The original finding was wrong. Verified inside `Microsoft.Maui.aar` → `res/va
 
 So the legacy file (`Sähköhinta App.Android/Resources/values/styles.xml`, `<style name="MainTheme" parent="MainTheme.Base">`) **does** resolve under MAUI: `MainTheme.Base` exists and chains to `Maui.MainTheme` → `Maui.MainTheme.Base` (`Theme.MaterialComponents.DayNight`, plus the `values-v35` edge-to-edge opt-out). Stage 3 therefore copies the legacy `styles.xml` and `colors.xml` into `SahkoSpot/Platforms/Android/Resources/values/` as-is — the five `<item>`s (`colorPrimary`, `colorPrimaryDark`, `colorAccent`, `android:navigationBarColor`, `android:windowBackground`) override MAUI's theme without re-parenting anything. Two consequences:
 
-- MAUI's own `Maui.MainTheme.Base` also *reads* `@color/colorPrimary|colorPrimaryDark|colorAccent`, which is why the VS template generates `Platforms/Android/Resources/values/colors.xml` with exactly those three names. The Stage 1 scaffold already has that template file (MAUI purple); Stage 3 replaces its **values** with the legacy Aurora ones, keeping the same three names.
-- ⚠️ But **`MainTheme`/`MainTheme.Base` chain to `Maui.MainTheme`, which has an action bar.** MAUI's template runs the activity on `Maui.SplashTheme` → `Maui.MainTheme.NoActionBar`, and MAUI's own `TabbedPage`/page handlers draw their own app bar — so an activity theme that keeps an ActionBar gives you **two top bars**. See D8 for what Stage 3 does about this.
+- MAUI's own `Maui.MainTheme.Base` also *reads* `@color/colorPrimary|colorPrimaryDark|colorAccent`, which is why the VS template generates `Platforms/Android/Resources/values/colors.xml` with exactly those three names. Verified in `Microsoft.Maui.aar` → `res/values/colors.xml`, the library's own defaults are the old Xamarin.Forms brand values (`#2c3e50`, `#1B3147`, `#3498db`), plus `colorActionMenuTextColor` and `maui_splash_color`. **Because the legacy `colors.xml` already defines `colorPrimary`/`colorPrimaryDark`/`colorAccent` with the Aurora values (`#0D1224`/`#04060C`/`#38BDF8`), it can move to MAUI verbatim** — the app's resource values simply override the library's. The one hard rule is that a project may only define each name once, so Stage 3 must **replace** the template's `colors.xml` with the legacy one, not sit next to it (duplicate-resource link error). The Stage 1 scaffold already carries the Aurora values for those three names, so the Stage 1 build shows the right colours.
+- ⚠️ But **`MainTheme`/`MainTheme.Base` chain to `Maui.MainTheme`, which has an action bar** (`Maui.MainTheme.NoActionBar` is the style that sets `windowActionBar=false` + `windowNoTitle=true`). MAUI's own template runs the activity on `Maui.SplashTheme` → `Maui.MainTheme.NoActionBar`. An activity theme that keeps an ActionBar therefore gives you **two top bars** on top of MAUI's own page chrome. See F20 + D8 for the fix Stage 3 applies.
 
 ### F14 🔎 `dynamic` + Release trimming is the one Release-only hazard
 
@@ -147,16 +182,67 @@ There is no `UpgradeLog*.htm`, and no stale `obj/Debug/net10.0-android` (the And
 - The widget's own cache lives in a **named** container, `SahkoHintaWidgetPrefs` (`PriceWidgetProvider.cs` lines 24, 99, 115), accessed through raw `context.GetSharedPreferences` — completely untouched by the Essentials→MAUI Preferences swap. Good news: the widget's cached prices survive the migration too.
 - The mint/amber/rose palette and `GetTercileBounds`/`GetPriceColor` exist **twice** (`MainPage.xaml.cs` 622–640, `PriceWidgetProvider.cs` ~530–556) and can drift. Optional Stage 5b: one shared helper used by both. Not during the migration.
 
+### F17 🔎 Implicit usings: MAUI *removes* the Android ones, so the moved platform files keep their explicit `using`s
+
+Verified on this machine from the MAUI 9.0.111 build task package and the Android SDK pack:
+
+- `Microsoft.Maui.Controls.Globs.props` (in `Microsoft.Maui.Controls.Build.Tasks`) adds 18 `Using` items: `Microsoft.Maui`, `Microsoft.Maui.Controls`, `Microsoft.Maui.Controls.Hosting`, `Microsoft.Maui.Controls.Xaml`, `Microsoft.Maui.Hosting`, `Microsoft.Maui.Dispatching`, `Microsoft.Maui.Graphics`, `Microsoft.Extensions.DependencyInjection`, and the Essentials-equivalent set (`Microsoft.Maui.Accessibility`, `.ApplicationModel` (+`.Communication`, `.DataTransfer`), `.Authentication`, `.Devices`, `.Devices.Sensors`, `.Media`, `.Networking`, `.Storage`).
+- `Microsoft.Android.Sdk.Windows\35.0.78\Sdk\AutoImport.props` lines 19–23 adds `Android.App`, `Android.Widget` and `Android.OS.Bundle` (alias `Bundle`), each with `Platform="Android"` metadata.
+- `Microsoft.Maui.Controls.Build.Tasks.After.targets` line 12 then runs `<Using Remove="@(Using->HasMetadata('Platform'))" />` — **the Android implicit usings are taken away again.**
+
+Consequences for the migration:
+
+1. `Platforms/Android/*.cs` needs explicit `using Android.App;` / `Android.Content.PM;` / `Android.Content;` / `Android.OS;` etc. The legacy files already have them, so Stage 3's `git mv` is genuinely "attributes stay, imports stay". This is also why the MAUI template's own `MainActivity.cs` and `MainApplication.cs` spell out `Android.App`, `Android.Content.PM`, `Android.OS`, `Android.Runtime`.
+2. `MauiAppCompatActivity` and `MauiApplication` need **no extra import**: the MAUI source puts them in `namespace Microsoft.Maui` (`src/Core/src/Platform/Android/MauiAppCompatActivity.cs`), which is one of the 18 implicit usings.
+3. `Resource` (the Android resource id class) is generated into the *app's root namespace* — with D6 that is `Sahkonhinta_App.Resource`, which is why `using Resource = global::Sahkonhinta_App.Resource;` is the correct alias in the moved files (the template's own comment says `MyCompany.MyApplication.Resource`).
+
+### F18 🔎 `Microsoft.Maui.Storage.Preferences` in MAUI 9: same default container as Xamarin.Essentials 1.7.3, and the container overloads exist
+
+`Microsoft.Maui.Essentials.xml` (the MAUI 9.0.111 doc, `lib/net9.0-android35.0`) exposes `Preferences.Get/Set/ContainsKey/Remove/Clear` as **static** methods — and, contrary to what an earlier revision of this file claimed, **also** a `Preferences.Default` property (`P:Microsoft.Maui.Storage.Preferences.Default`, "the default implementation for static usage of this API", typed `IPreferences`) **and** the optional-container overloads: `Get``1(key, value, container)`, `Set``1(key, value, container)`, `ContainsKey(key, container)`, `Remove(key, container)`, `Clear(container)`. So the planned `SettingsStore` (which reads the legacy `<package>.xamarinessentials` container through those overloads) compiles against MAUI 9 as written.
+
+IL instruction counts over the prefs API in both assemblies are identical: 1 × `GetDefaultSharedPreferences`, 1 × `PutFloat`, 1 × `GetFloat`, 3 × `GetInt`, 2 × `GetLong` — the same default container, the same `float` storage for `double` values. That is F1's mechanism, now confirmed from the shipped binaries rather than from documentation.
+
+### F19 ⚠️ In MAUI the app is created **inside** `base.OnCreate`, so the legacy `SetLocale()` ordering breaks
+
+`MainActivity.OnCreate` today reads: `base.OnCreate()` → `SetLocale()` → `Forms.Init` → `LoadApplication(new App())` (legacy lines 19-23). The culture is set **before** any page is built.
+
+`MauiAppCompatActivity.OnCreate` (verified against the MAUI 9.0.111 source) does the whole startup itself: `PlatformMauiAppCompatActivity.OnCreate(...)` creates the `MauiApp` (`MauiProgram.CreateMauiApp()`), the window, and sets its content. So in the ported activity a `SetLocale()` that stays where it is would run **after** `App`/`MainPage` construction — culture-sensitive work done while building the UI (price/kWh/currency strings in the HINNAT list) would render in the default culture instead of `fi-FI`. That is a silent, visible regression the plan did not anticipate.
+
+Fix at Stage 4, keeping decision D2's "UI-thread scope only" intent:
+
+1. Set the culture in `MauiProgram.CreateMauiApp()` — it runs on the UI thread inside `base.OnCreate`, before `App` is constructed:
+   `CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = new CultureInfo("fi-FI");`
+   (not `DefaultThreadCurrentCulture`, which is process-wide for every thread that starts afterwards, i.e. the WorkManager worker too — that is exactly the behaviour change D2 rejects).
+2. Keep `MainActivity.SetLocale()` verbatim (it costs nothing and keeps the diff honest), but move the call **before** `base.OnCreate(savedInstanceState)` and add a comment saying why the order matters here.
+
+Do **not** put it in `MainApplication.OnCreate` with `DefaultThreadCurrentCulture`: that re-cultures the WorkManager thread and changes the widget's number formatting (F6), which is a visible change to a widget the user already has placed.
+
 ---
 
-## Part B — Decisions I need before Stage 0
+### F20 🔎 How the MAUI 9 theme actually reaches the activity — and why the legacy `@style/MainTheme` is the right answer
+
+Evidence: the merged theme resources of the MAUI 9.0.111 `Microsoft.Maui.aar` (`res/values/styles.xml` + `res/values-v35/styles.xml`, extracted from `C:\Program Files\dotnet\library-packs\Microsoft.Maui.Core.9.0.111.nupkg`; pretty-printed copy at `%TEMP%\opencode\aar_styles.txt`).
+
+- `Maui.MainTheme.Base` parents `Theme.MaterialComponents.DayNight` and carries the palette hooks: `colorPrimary` / `colorPrimaryDark` / `colorAccent` / `actionMenuTextColor` **read from `@color/…`** (aar defaults `#2c3e50` / `#1B3147` / `#3498db` / `#FFFFFF`, all overridden by our `colors.xml`), `android:textColorHighlight`, and `colorControlActivated` = `@style/Widget.Maui.BottomNavigationView`.
+- `Maui.MainTheme` = Base + `android:statusBarColor` = `?attr/colorPrimaryDark` + **`android:windowOptOutEdgeToEdgeEnforcement` = `@bool/maui_edgetoedge_optout` (true)** + `android:windowSplashscreenContent` = `@style/maui_splash` (false unless `Maui.SplashTheme` is in play). The v35 values file is where the edge-to-edge item and `android:windowBackground` live.
+- `Maui.MainTheme.NoActionBar` = `Maui.MainTheme` + `windowActionBar=false` + `windowNoTitle=true` + `windowActionModeOverlay=true` + `actionModeBackground` / `actionModeStyle`.
+- **Compatibility aliases for the Xamarin.Forms migration** (this is what makes F13 work): `MainTheme` → `MainTheme.Base` → `Maui.MainTheme`; `MainTheme.NoActionBar` → `MainTheme.Base.NoActionBar` → `Maui.MainTheme.NoActionBar`; `AppTheme` → `AppTheme.Base`; `AppTheme.NoActionBar` → `Maui.MainTheme.NoActionBar`; `Maui.SplashTheme` = `Maui.MainTheme.NoActionBar` + `windowSplashScreenBackground` / `windowSplashScreenAnimatedIcon` + `maui_splash=true`.
+- **How the theme reaches the activity:** `PlatformMauiAppCompatActivity.initializeMauiProgram` walks `windowSplashscreenContent` → `windowSplashScreenAnimatedIcon` → `windowBackground`, and calls `setTheme(Maui_SplashTheme)` **only when it finds `maui_splash = true`**. Anything else — including a legacy `Theme = "@style/MainTheme"` — is used exactly as declared. So MAUI never re-themes our activity behind our back, and `Resources/Styles/Colors.xaml` / `Shell.NavigationBar*` have nothing to do with the native window chrome.
+- **Action-bar ground truth** (`Screenshot_20230109-145613.jpg`, checked by pixel rows): the shipping app has **no ActionBar** — the `SähköSpot` heading sits directly under the status bar — and the `HINNAT | ASETUKSET` strip is at the **bottom**. So the legacy `MainTheme.Base` (from `Xamarin.Forms.Platform.Android`) suppressed the action bar; its exact definition is not on this machine (no Xamarin.Forms.Platform.Android nupkg or `.aar` is cached anywhere), and the screenshot makes that moot.
+
+**Consequence for Stage 3** (see the revised D8): keep the style *name* `MainTheme` and the `Theme="@style/MainTheme"` references byte-identical to the legacy app, and change exactly one thing in the moved `styles.xml` — its parent, from `MainTheme.Base` (which would alias to the action-bar-keeping `Maui.MainTheme`) to **`Maui.MainTheme.NoActionBar`**. No `Maui.SplashTheme` (D7: there is no splash asset), no extra style, and the edge-to-edge opt-out is still inherited.
+
+
+---
+
+## Part B - Decisions I need before Stage 0
 
 | # | Question | My recommendation |
 |---|---|---|
-| **D1** | targetSdk: accept MAUI 10's API level, or pin a platform band in the TFM? | Try band-pinning at Stage 1; if the workload rejects it, accept the MAUI 10 level and schedule edge-to-edge as its own change. |
-| **D2** | Culture: thread-local (today's behaviour) or process-wide? | Process-wide via `MainApplication.OnCreate`, and expect the widget's decimal comma + a different status-bar icon; verify both on device. |
-| **D3** | Bottom tab bar: keep `TabbedPage` (top bar) or convert to Shell `TabBar` now? | Keep `TabbedPage` in Stage 2; bottom bar as Stage 5b. |
-| **D4** | `CLAUDE.md` doesn't exist — create it in Stage 7? | Yes, ~30 lines, MAUI-accurate. |
+| **D1** | targetSdk: accept MAUI 10's API level, or pin a platform band in the TFM? | **Settled at Stage 1** — pinned by the workload band, not by hand: `net9.0-android35.0` (the only MAUI band on this machine) gives minSdk 31 / targetSdk 35. MAUI 10 / API 36 became **Stage 5b**, a release blocker (Play needs target 36 for updates since 2026-08-31). See F5. |
+| **D2** | Culture: thread-local (today's behaviour) or process-wide? | **Settled at Stage 1** — keep the legacy shape: the culture is set on the UI thread only (`MainActivity`/`SetLocale` + the MAUI page init), not process-wide in `MainApplication`. A process-wide `CultureInfo.DefaultThreadCurrentCulture` in `MainApplication.OnCreate` would also change the widget worker thread's formatting and is not needed for parity. Stage 4 does it in `MainActivity` (and re-checks the widget's decimal comma there anyway, because the worker has always had its own culture handling). |
+| **D3** | Bottom tab bar: keep `TabbedPage` (top bar) or convert to Shell `TabBar` now? | **Settled at Stage 1** — keep `TabbedPage`; the bottom placement is a *platform-specific* attribute (`android:TabbedPage.ToolbarPlacement="Bottom"`, `MainPage.xaml` line 6) that MAUI 9 still honours, so the current bottom tab bar is preserved with no Shell work. Shell stays off (`AppShell.xaml` is deleted at Stage 2, because `TabbedPage` throws when Shell is active). |
+| **D4** | `CLAUDE.md` doesn't exist — create it in Stage 7? | **Settled at Stage 1** — it now exists (`CLAUDE.md`, written before Stage 1's commit) with the toolchain facts, the never-change ID table and the ground rules. Stage 7 only refreshes it. |
 | **D5** | Migrate dead code (`Price.cs`, `DateExtension.cs`, `simple_widget_layout.xml`, old `Assets/*.ttf`)? | No; list the exclusions in commit messages. |
 | **D6** | `RootNamespace` for the new project | `Sahkonhinta_App`. The project/folder is ASCII (`SahkoSpot`) as the plan requires, but keeping the namespace means 6 namespaces, 4 `x:Class` values and the `Sahkonhinta_App.Services` import don't move, and the `Resource` alias becomes `global::Sahkonhinta_App.Resource`. A full namespace rename to `SahkoSpot.*` is a separate mechanical pass. |
 | **D7** | MAUI template's `Resources/AppIcon`, `Resources/Splash`, `Resources/Raw` | Remove those items; launcher identity comes from the migrated `mipmap-*` resources and `[Activity(Icon = "@mipmap/icon")]`. |
@@ -176,7 +262,7 @@ SahkoSpot/
   Resources/Fonts/*.ttf                (6 files, from the shared project)
   Platforms/Android/
     AndroidManifest.xml
-    MainApplication.cs                 (template + culture init)
+    MainApplication.cs                 (template; stays untouched — F19)
     MainActivity.cs                    (from the old project, re-based on MauiAppCompatActivity)
     MainApplication? no: NotificationHelper.cs
     PriceWidgetProvider.cs
@@ -216,8 +302,8 @@ You do the template in Visual Studio (it needs the workload), then I edit it. Fi
 | File | Change |
 |---|---|
 | ➕ `SahkoSpot/SahkoSpot.csproj` | `<TargetFramework>net10.0-android</TargetFramework>` (drop the iOS/macCatalyst/Windows TFMs the template adds), `<RootNamespace>Sahkonhinta_App</RootNamespace>` (D6), `<OutputType>Exe`, `<UseMaui>true`, `<SingleProject>true`, `<SupportedOSPlatformVersion>31</SupportedOSPlatformVersion>`, `<Nullable>disable</Nullable>`, `<ApplicationId>com.companyname.s_hk_hinta_app</ApplicationId>`, `<ApplicationDisplayVersion>1.1</ApplicationDisplayVersion>`, `<ApplicationVersion>2</ApplicationVersion>`, `<ImplicitUsings>enable</ImplicitUsings>`. Remove `Resources/AppIcon`, `Resources/Splash`, `Resources/Raw` items (D7). Add `Newtonsoft.Json 13.0.1` and `Xamarin.AndroidX.Work.Runtime` at a MAUI-10-compatible version (F10). No `Microsoft.CSharp` (F11). |
-| ➕ `MauiProgram.cs` | `MauiApp.CreateBuilder()` + `UseMauiApp<App>()`; `ConfigureFonts` with the six aliases (Stage 2 fills it in); optionally the culture lines from D2. |
-| ➕ `Platforms/Android/MainApplication.cs` | template version; culture init lands in Stage 4. |
+| ➕ `MauiProgram.cs` | `MauiApp.CreateBuilder()` + `UseMauiApp<App>()`; `ConfigureFonts` with the six aliases (Stage 2 fills it in); the `fi-FI` culture line per D2/**F19** lands here in Stage 4. |
+| ➕ `Platforms/Android/MainApplication.cs` | template version, and it stays untouched afterwards — the culture does **not** go here (**F19**: `DefaultThreadCurrentCulture` would also cover the WorkManager worker and change the widget's number formatting). |
 | ➕ `Platforms/Android/MainActivity.cs` | template version; **deleted again in Stage 3** when the real one moves in (so `git mv` pairs cleanly). |
 | ➕ `Platforms/Android/AndroidManifest.xml` | template version; Stage 3 reconciles it with the old one. |
 | ➕ `App.xaml`, `App.xaml.cs`, `MainPage.xaml`, `MainPage.xaml.cs` (template) | placeholders — **deleted in Stage 2** right before the real files are moved in. |
@@ -244,8 +330,24 @@ Per-file edits:
 
 - **App.xaml**: root element unchanged, xmlns → `http://schemas.microsoft.com/dotnet/2021/maui` (+ `http://schemas.microsoft.com/winfx/2009/xaml` for `x:`). `x:Class="Sahkonhinta_App.MainPage"`/`App` stay as they are (D6).
 - **App.xaml.cs**: `using Xamarin.Forms;` → `using Microsoft.Maui.Controls;` (+ `Microsoft.Maui.Controls.Xaml` for the `XamlCompilation`-style attributes if any remain). `MainPage = new MainPage();` still works in MAUI 10; the newer `Window`-based wiring is optional and not needed.
-- **MainPage.xaml**: xmlns swap; **remove lines 5–6** (`xmlns:android` + `android:TabbedPage.ToolbarPlacement`, F4/D3). Everything else — `Frame` (~10 uses), `ListView` (2), `ResourceDictionary`, `LinearGradientBrush` in styles and `Setter.Value`, `Span`, `CharacterSpacing`, `StringFormat`, `StaticResource` — exists in MAUI XAML. `Frame` and `ListView` are obsolete **with warnings only**; keep them, migrate to `Border`/`CollectionView` later.
-- **MainPage.xaml.cs**: `using Xamarin.Forms;` → `using Microsoft.Maui.Controls;`; add `using Microsoft.Maui.Graphics;` (for `Color`). Line 66 `Device.BeginInvokeOnMainThread(...)` → `Dispatcher.Dispatch(async () => …)` (guaranteed on `Page`; `MainThread.BeginInvokeOnMainThread` also exists in MAUI but in a different namespace — prefer the dispatcher). `DisplayAlert` at lines 85, 90, 341, 348 and `IsVisible`, `ItemsSource`, `Placeholder`, `Width` (line 402: `Application.Current.MainPage?.Width`) all carry over. `Color.FromHex` at 432–435, 636–639 → see F7. Lines 469/485 need no change (F7). Lines 38–51 and 325/355 → `SettingsStore`.
+- **MainPage.xaml**: xmlns swap **only** — `xmlns:android` and `android:TabbedPage.ToolbarPlacement="Bottom"` **stay** (F4/D3 corrected: MAUI 9 ships
+  `Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific.TabbedPage` with `SetToolbarPlacement`/`ToolbarPlacement`/`ToolbarPlacements`, and the
+  XAML attached-property parser matches `android:` to the `Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific` namespace, so the same attribute
+  name works unchanged). Everything else — `Frame` (~10 uses), `ListView` (2), `ResourceDictionary`, `LinearGradientBrush` in styles and `Setter.Value`,
+  `Span`, `CharacterSpacing`, `StringFormat`, `StaticResource` — exists in MAUI XAML. `Frame` and `ListView` are obsolete **with warnings only**; keep them,
+  migrate to `Border`/`CollectionView` later.
+- **MainPage.xaml.cs**: `using Xamarin.Forms;` → `using Microsoft.Maui.Controls;`; add `using Microsoft.Maui.Graphics;` (for `Color`) and
+  `using Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific;` (for the tab-placement call). Line 66 `Device.BeginInvokeOnMainThread(...)` →
+  `Dispatcher.Dispatch(async () => …)`. `DisplayAlert` at lines 85, 90, 341, 348 → **`DisplayAlertAsync`**: MAUI 9 already renamed them (verified by
+  reflection over `Microsoft.Maui.dll`: `Page` exposes `DisplayAlertAsync` and no `DisplayAlert`, and `Shell` exposes
+  `DisplayActionSheetAsync`/`DisplayToastAsync`), so this is not a MAUI 10 item. `IsVisible`, `ItemsSource`, `Placeholder` and `Width` carry over;
+  `Application.Current.MainPage` is `[Obsolete]`-but-working, and `Application.Current.MainPage.Width` is still the page width — kept verbatim.
+  `Color.FromHex` (432–435, 636–639) exists verbatim in `Microsoft.Maui.Graphics.ColorExtensions`, so it is **not** rewritten (F7 refined: the 0–1
+  double→float change affects `Color(Color,Color,Color)`/`.R/.G/.B`, not `FromHex`). Lines 469/485 need no change (F7). Lines 38–51 and 325/355 → `SettingsStore`.
+- **➕ Locale pin (D2, done here instead of Stage 4)** — `MauiProgram.CreateMauiApp()` sets `CultureInfo.CurrentCulture`/`CurrentUICulture` to `fi-FI`
+  before the builder, and `MainActivity.SetLocale()` runs before `base.OnCreate()`. Deliberately **no** `DefaultThreadCurrent(UICulture)`: the WorkManager
+  worker and widget provider run in this same process, and their number formatting must keep following the device locale exactly as it did before.
+  (This is the F6 fix: the legacy `MainApplication` did **not** set the culture, so with the legacy process default the price strings were not in fi-FI.)
 - **Services/PriceDataService.cs**: **no functional change.** Keep the static `HttpClient`, the 5-minute cache, `DateParseHandling.None`, the `"yyyy-MM-dd"` prefix filter, the internal ×10 unit convention, the `>4 hours` tomorrow gate, and `GetRawPriceDataAsync`'s JArray contract (lines ~302–314) — the widget depends on that shape. Only edit the comment block at lines 34–39 (F12).
 - **➕ SettingsStore.cs** (the F1 safety net; defaults stay at the call sites, F8):
 
@@ -305,7 +407,10 @@ Commit: `feat(maui): port shared UI and price service to .NET MAUI 10` — body 
 
 ### Stage 3 — Move the native Android layer
 
-Delete the template's `Platforms/Android/MainActivity.cs` and `AndroidManifest.xml` first so the moves pair as renames.
+Executed as **copies, not `git mv`** (D12): the legacy project must stay buildable until Stage 7, so
+`git mv` would break it. The template's `Platforms/Android/MainActivity.cs` and `AndroidManifest.xml`
+were overwritten in place rather than deleted-and-moved, which is why they show as `M` and the four
+ported code files show as new files.
 
 | Action | From → To |
 |---|---|
@@ -316,39 +421,59 @@ Delete the template's `Platforms/Android/MainActivity.cs` and `AndroidManifest.x
 | 🔀 | `…App.Android/Resources/layout/widget_layout.xml` → `…/Platforms/Android/Resources/layout/` |
 | 🔀 | `…/Resources/drawable/*.xml` (5) → `…/Resources/drawable/` |
 | 🔀 | `…/Resources/xml/widget_info.xml` → `…/Resources/xml/` |
-| 🔀 | `…/Resources/values/{styles,colors,strings}.xml` → `SahkoSpot/Platforms/Android/Resources/values/` (`styles.xml` + `strings.xml` verbatim, `colors.xml` merges with the template's, F13) |
-| 🔀 | `…/Resources/mipmap-anydpi-v26/*.xml`, `mipmap-*/icon.png`, `mipmap-*/launcher_foreground.png` → `…/Resources/…` |
+| 🔀 | `…/Resources/values/{styles,strings}.xml` → `SahkoSpot/Platforms/Android/Resources/values/` (`strings.xml` verbatim, `styles.xml` with the D8 parent change below) |
+| 🔀 | `…/Resources/values/colors.xml` — **not copied**: its values were already merged into the Stage-1 `values/colors.xml` (F13), and two `colors.xml` in one resource dir is a duplicate-resource error |
+| 🔀 | `…/Resources/mipmap-anydpi-v26/*.xml`, `mipmap-*/icon.png`, `mipmap-*/launcher_foreground.png` → `…/Resources/…` (all 12 files verified byte-identical with `git hash-object`) |
 | 🔀 | `…App.Android/Properties/AndroidManifest.xml` → `SahkoSpot/Platforms/Android/AndroidManifest.xml` |
 | ➖ | `Resources/Resource.designer.cs` (generated by the build in MAUI) |
 | ➖ | `Properties/AssemblyInfo.cs` (legacy attributes; permissions move to the manifest, F12) |
 | ➖ | `Resources/layout/simple_widget_layout.xml`, `Assets/*.ttf` (F9) |
 | ➖ | old `MainActivity`'s `Xamarin.Forms.Forms.Init` + `Xamarin.Essentials.Platform.Init/OnRequestPermissionsResult` lines |
 
-Edits after the move:
+Verified, do not add `AndroidResource` items by hand: `Microsoft.Maui.Controls.SingleProject.Before.targets`
+line 41 sets `MonoAndroidResourcePrefix` to `Platforms\Android\Resources` (line 40 wires
+`Platforms\Android\AndroidManifest.xml`, line 42 the assets prefix), `Microsoft.Maui.Controls.Globs.props`
+lines 44–49 then glob `$(MonoAndroidResourcePrefix)/*/*.xml|axml|png|jpg|…`, and the Android SDK pack's
+own default globs are switched off (`EnableDefaultAndroidItems=false`, SingleProject.Before line 10).
+One directory level of nesting is enough, which is exactly the shape of every migrated file
+(`values/styles.xml`, `mipmap-hdpi/icon.png`).
 
-- **`Resource` alias** (3 files: `PriceWidgetProvider.cs` line 14, `NotificationHelper.cs` line 9, and anywhere else the alias appears) → `using Resource = global::Sahkonhinta_App.Resource;` per D6.
-- **`MainActivity`**: base class `Xamarin.Forms.Platform.Android.FormsAppCompatActivity` → `MauiAppCompatActivity`; delete `Forms.Init` and both `Xamarin.Essentials.Platform` calls; keep `[Activity(...)]` attributes verbatim (`Label = "SähköSpot"`, `Icon = "@mipmap/icon"`, `MainLauncher = true`, the five `ConfigurationChanges`) **except** `Theme`, which becomes `"@style/MainTheme.NoActionBar"` per D8; keep the notification-permission request (code 1001) and the two `WidgetUpdateScheduler` calls exactly where they are (after `LoadApplication` equivalent, i.e. `base.OnCreate`).
-- **`PriceWidgetProvider`**: keep `[BroadcastReceiver(Label = "SähköSpot", Exported = true, Name = "com.sahkonhinta.widget.PriceWidgetProvider")]`, the `APPWIDGET_UPDATE` filter and `[MetaData("android.appwidget.provider", Resource = "@xml/widget_info")]` **character-for-character** — the installed widget instance is bound to that Java class name. Replace lines 301–302 with `SettingsStore.Get(SettingsStore.TaxKey, 1.0)` / `SettingsStore.Get(SettingsStore.ProvisionKey, 0.0)`. Everything else (RemoteViews, bitmap chart, `SahkoHintaWidgetPrefs` cache, `MaxCacheAge`, partial-update hint, refresh PendingIntent with `Immutable`) stays.
+Edits after the move (as actually made):
+
+- **`Resource` alias** (`PriceWidgetProvider.cs`, `NotificationHelper.cs`): the generated designer's
+  namespace is pinned in the csproj with `<AndroidResgenNamespace>Sahkonhinta_App.Droid</AndroidResgenNamespace>`,
+  because `Xamarin.Android.Common.targets` line 920 of the 35.0.78 pack defaults it to `$(RootNamespace)`
+  (here `Sahkonhinta_App`) while the legacy `Resources/Resource.designer.cs` line 13 declared `Resource`
+  in `Sahkonhinta_App.Droid` (legacy `RootNamespace`, csproj line 10). Both files therefore say
+  `using Resource = global::Sahkonhinta_App.Droid.Resource;` — the same type the legacy ambient lookup found.
+- **`MainActivity`**: base class `Xamarin.Forms.Platform.Android.FormsAppCompatActivity` →
+  `global::Microsoft.Maui.MauiAppCompatActivity`; delete `Forms.Init` and both `Xamarin.Essentials.Platform`
+  calls; keep `[Activity(...)]` verbatim (`Label = "SähköSpot"`, `Icon = "@mipmap/icon"`,
+  `Theme = "@style/MainTheme"`, `MainLauncher = true`, the five `ConfigurationChanges`). There is **no
+  `LoadApplication` call to replace** — MAUI 9 has no such method (finding F20), the window comes from
+  `MauiProgram.CreateMauiApp()` via `MainApplication`. Keep the notification-permission request (code 1001)
+  and the two `WidgetUpdateScheduler` calls after `base.OnCreate`; `SetLocale()` runs **before** it (Stage 4).
+- **`PriceWidgetProvider`**: keep `[BroadcastReceiver(Label = "SähköSpot", Exported = true, Name = "com.sahkonhinta.widget.PriceWidgetProvider")]`, the `APPWIDGET_UPDATE` filter and `[MetaData("android.appwidget.provider", Resource = "@xml/widget_info")]` **character-for-character** — the installed widget instance is bound to that Java class name, and it is the only component whose Java name must be stable (the crc64 prefix of every *other* generated wrapper changes with the assembly name, which is harmless — finding F21). `SettingsStore.Get(SettingsStore.TaxKey, 1.0)` / `SettingsStore.Get(SettingsStore.ProvisionKey, 0.0)` replace the two `Preferences.Get` lines. Everything else (RemoteViews, bitmap chart, `SahkoHintaWidgetPrefs` cache, `MaxCacheAge`, partial-update hint, refresh PendingIntent with `Immutable`) stays.
 - **`WidgetUpdateService`**: `AndroidX.Work` `Worker`/`PeriodicWorkRequest`/`Data` unchanged; the `(OneTimeWorkRequest)builder.Build()` cast and `SetExpedited(OutOfQuotaPolicy.RunAsNonExpeditedWorkRequest)` stay; `BootReceiver`'s `[BroadcastReceiver(Enabled = true, Exported = true)]` + `ACTION_BOOT_COMPLETED`/`ACTION_MY_PACKAGE_REPLACED` filter stay (note: with `targetSdk` raised, `RECEIVE_BOOT_COMPLETED` on Android 15+ still works for this kind of receiver, but confirm the boot path on device, Stage 4).
-- **`NotificationHelper`**: unchanged.
-- **Manifest**: delete `package`, `android:versionCode`, `android:versionName`, `<uses-sdk>` (they became MSBuild properties, F12); keep the four `uses-permission` lines and `installLocation`; keep `<application android:label="SähköSpot.Android" …>` but change its `android:theme="@style/MainTheme"` (the legacy manifest really does have one) to `@style/MainTheme.NoActionBar`, and give `MainActivity` the same theme per D8 — under MAUI the action-bar-keeping parent would produce a second top bar.
-- **`styles.xml` / `colors.xml`**: copy both legacy files to `SahkoSpot/Platforms/Android/Resources/values/` unchanged — MAUI 9 provides the `MainTheme`/`MainTheme.Base` compatibility aliases (F13, verified). Overwrite the template's `colors.xml` values with the Aurora ones, keeping the three names MAUI itself reads.
-- **Theme & splash (D7/D8)**: no splash image exists in the legacy app and none is added — the template's `Resources/Splash` + `MauiSplashScreen` are deleted at Stage 3, and the launch screen stays what it is today: `MainTheme`'s `android:windowBackground` = `@color/colorPrimaryDark`. `MainActivity` uses `@style/MainTheme.NoActionBar` (D8), not `Maui.SplashTheme` and not plain `MainTheme`.
+- **`NotificationHelper`**: unchanged apart from the `Resource` alias.
+- **Manifest** (row rewritten 2026-12-04 after re-reading the legacy file line by line — an earlier draft of this row described permissions that file does not contain): delete `package`, `android:versionCode`, `android:versionName`, `<uses-sdk>` (they became MSBuild properties, F5); keep `installLocation="auto"` and the legacy file's **exact four** `uses-permission` lines: `ACCESS_NETWORK_STATE`, `INTERNET`, `RECEIVE_BOOT_COMPLETED`, `POST_NOTIFICATIONS`. There is **no** `WAKE_LOCK`, **no** `FOREGROUND_SERVICE` and **no** `org.apache.http.legacy` `uses-library` in the shipped manifest, so none are added — adding permissions the released build never declared is not parity (F26). `<application>` keeps exactly `android:label="SähköSpot.Android"` + **`android:theme="@style/MainTheme"`** (see the D8 correction below) and nothing else: the icon comes from `[Activity(Icon = "@mipmap/icon")]`, and `allowBackup`/`supportsRtl` are left unset so they keep the platform default they have today (F26). No `android:name` on `<application>`: the legacy project has no `[Application]` class, MAUI's `MainApplication` adds one automatically.
+- **`styles.xml` (D8, corrected during Stage 3)**: *not* a verbatim copy. The MAUI aar does ship the Xamarin.Forms compat aliases, but `MainTheme`/`MainTheme.Base` alias to `Maui.MainTheme`, which **keeps a native ActionBar** this app never had. `styles.xml` therefore declares `<style name="MainTheme" parent="Maui.MainTheme.NoActionBar">` with the legacy items inside; `@style/MainTheme` references in the manifest and `[Activity]` stay byte-identical. The aar's `res/values-v35/styles.xml` sets `android:windowOptOutEdgeToEdgeEnforcement` = `?attr/maui_edgetoedge_optout` (true) on `Maui.MainTheme.Base`, so the opt-out is inherited (F14).
+- **Theme & splash (D7/D8)**: no splash image exists in the legacy app and none is added — the template's `Resources/Splash` + `Resources/AppIcon` + `Resources/Styles` and the `MauiIcon`/`MauiSplashScreen` items are gone, and the launch screen stays what it is today: `MainTheme`'s `android:windowBackground` = `@color/colorPrimaryDark`. `MainActivity` and the manifest both keep `@style/MainTheme` (the local one, parent `Maui.MainTheme.NoActionBar`); `@style/Maui.SplashTheme` is deliberately not used.
 
-Commit: `feat(maui): move widget, notification and WorkManager layer to MAUI platform project`.
+Commit: `stage-3: move the widget, notification and WorkManager layer into the MAUI platform project`.
 
 **USER CHECK:** the widget you already placed on the home screen **survives the install** (same receiver name); it shows the cached price immediately, then refreshes; the refresh button works; the chart bitmap re-renders when you resize the widget; after a device reboot the widget updates within ~15 min; the ongoing notification is present with the price in the status bar; logcat filtered on `SahkoWidget` shows no `ResourceNotFoundException` / `SecurityException` / `ClassNotFoundException: com.sahkonhinta.widget.PriceWidgetProvider`.
 
 ### Stage 4 — MainActivity extras (culture, permissions, receiver identity)
 
-- ✏️ `Platforms/Android/MainApplication.cs`: set `CultureInfo.DefaultThreadCurrentCulture`/`CurrentUICulture` to `fi-FI` **before** `base.OnCreate` (earliest hook in every process, F6) — pending **D2**.
-- ✏️ `MainActivity.cs`: keep `SetLocale()` for the UI thread; keep the POST_NOTIFICATIONS request; add a comment about why we don't use MAUI's `Permissions` API (behaviour parity).
+- ✏️ **Culture (D2 settled + F19):** set `fi-FI` in `MauiProgram.CreateMauiApp()` on the UI thread (`CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = new CultureInfo("fi-FI")`) — that is the earliest point that is still *before* `App`/`MainPage` are constructed, because MAUI builds the app inside `MauiAppCompatActivity.OnCreate`. Keep `MainActivity.SetLocale()` but move it **before** `base.OnCreate(savedInstanceState)`. Do **not** use `DefaultThreadCurrentCulture` and do not put it in `MainApplication`: that would re-culture the WorkManager worker and change the widget's number formatting (F6) — a visible change to a widget the user already has placed.
+- ✏️ `MainActivity.cs`: keep the POST_NOTIFICATIONS request (request code 1001, `Build.VERSION.SdkInt >= Tiramisu` guard) as-is; add a comment about why we don't switch to MAUI's `Permissions` API (behaviour parity, and Stage 1's diagnostic page already proves the grant reads correctly through `Permissions.CheckStatusAsync<Permissions.PostNotifications>()`).
 - ➖ Nothing else. **Only if** the widget vanished after an upgrade install (i.e. the ACW name changed and the manifest now carries a `crc64…` class), pin it: add `[Register("com.sahkonhinta.widget.PriceWidgetProvider", DoNotGenerateAcw = true)]` on `PriceWidgetProvider`. The old manifest comment says the receiver was already moved off a generated name, so this should be unnecessary — that is the whole point of checking the merged manifest (Part F) before reaching for it.
-- ⚠️ If **D1 = A** (raised target SDK), also handle edge-to-edge here or explicitly defer it to Stage 5b, and say which in the commit message.
+- ✅ Edge-to-edge needs no handling here: D1 landed on `targetSdk` 35 and MAUI 9 already sets `android:windowOptOutEdgeToEdgeEnforcement` to true on `Maui.MainTheme` (see F5). Re-check it at Stage 5b when the TFM goes to `net10.0-android36.0`.
 
-Commit: `fix(maui): initialise fi-FI culture process-wide and preserve notification permission flow`.
+Commit: `stage-4: preserve fi-FI UI-thread culture and the notification-permission flow`.
 
-**USER CHECK:** kill the app and reboot the phone; at the next hour boundary the widget, notification and status-bar number update without opening the app; **check the widget's decimal separator and the status-bar icon glyph** (the F6 change is visible here); if D2 was declined, confirm they stayed as they are today.
+**USER CHECK:** kill the app and reboot the phone; at the next hour boundary the widget, notification and status-bar number update without opening the app; **confirm the widget's decimal separator and the status-bar icon glyph are unchanged from today** (D2 keeps them unchanged; if they changed, the culture leaked process-wide and F19's placement is wrong); confirm the HINNAT list still shows `fi-FI` number/currency formatting on first launch (this is what the `SetLocale` ordering fix protects).
 
 ### Stage 5 — UI parity pass (deferred items land here)
 
@@ -420,20 +545,40 @@ Commit: `chore: remove Xamarin.Forms projects after MAUI parity confirmed`.
 
 ## Part F — Device commands for the verification steps
 
+Paths as they actually are on this machine (MAUI 9 TFM, build-tools 35.0.0, `adb` from the SDK's `platform-tools`):
+
 ```powershell
-# settings container: name + content (F1, F2)
-adb shell run-as com.companyname.s_hk_hinta_app ls shared_prefs
-adb shell run-as com.companyname.s_hk_hinta_app cat shared_prefs/com.companyname.s_hk_hinta_app_preferences.xml
+$sdk = "C:\Program Files (x86)\Android\android-sdk"
+$adb  = "$sdk\platform-tools\adb.exe"
+$aapt = "$sdk\build-tools\35.0.0\aapt.exe"
+$pkg  = "com.companyname.s_hk_hinta_app"
+$apk  = Get-ChildItem "SahkoSpot\bin\Debug\net9.0-android35.0\*-Signed.apk" | Select-Object -First 1
 
-# merged manifest of the APK you actually shipped: receiver class, package, versionCode, SDK levels
-# (path to aapt from the installed Android SDK build-tools)
-aapt dump xmltree SahkoSpot\bin\Debug\net10.0-android\...-signed.apk AndroidManifest.xml
+# 1. what is installed right now: package, versionCode, targetSdk, signing
+& $adb shell dumpsys package $pkg | Select-String "versionCode|versionName|targetSdk|minSdk"
 
-# upgrade install: verify package, versionCode and signing identity before installing
-adb shell dumpsys package com.companyname.s_hk_hinta_app | Select-String versionCode,versionName,signature
+# 2. the settings container (F1): the file must be <pkg>_preferences.xml with TaxPercentage/SpotProvision
+& $adb shell run-as $pkg ls shared_prefs
+& $adb shell run-as $pkg cat "shared_prefs/${pkg}_preferences.xml"
+#    and the widget's own cache container, which must survive the upgrade untouched:
+& $adb shell run-as $pkg cat shared_prefs/SahkoHintaWidgetPrefs.xml
 
-# widget / worker / notification logs
-adb logcat -s SahkoWidget WorkManager MonoRuntime AndroidRuntime
+# 3. the MERGED manifest of the APK you built: application theme, receiver class, permissions
+& $aapt dump xmltree $apk.FullName --file AndroidManifest.xml
+#    expect: package=$pkg versionCode=2 versionName=1.1 minSdk=31 targetSdk=35
+#            application android:theme=@style/MainTheme
+#            receiver com.sahkonhinta.widget.PriceWidgetProvider (exported) with
+#            META_DATA android.appwidget.provider -> @res/xml/widget_info.xml
+
+# 4. widget identity and the update path
+& $adb shell pm list packages | Select-String sahkonhinta
+& $adb shell am broadcast -a android.appwidget.action.APPWIDGET_UPDATE -n "$pkg/com.sahkonhinta.widget.PriceWidgetProvider"
+
+# 5. WorkManager state after an upgrade install (F21): the periodic job must still be scheduled
+& $adb shell dumpsys jobscheduler | Select-String $pkg
+
+# 6. widget / worker / notification / crash logs
+& $adb logcat -s SahkoWidget SahkoHinta WorkManager MONO AndroidRuntime
 ```
 
 The plan's device checklist stays valid; add these four: merged manifest shows the **unchanged** receiver name `com.sahkonhinta.widget.PriceWidgetProvider`; `shared_prefs` filename unchanged before/after Stage 2; no new `SecurityException` from the raised `targetSdk`; the settings snapshot equals the recorded values after every stage.
@@ -497,7 +642,7 @@ Recommended new row in the plan: **Stage 5b — MAUI 10 / API 36 bump** (TFM lin
 | **D5** | dead code confirmed dead in both places (commented-out block in `MainPage.xaml.cs`, whole file `MainPage.XamlView.xaml.cs`) → `MainPage.XamlView.xaml*` dropped at Stage 2 as planned. |
 | **D6** | root namespace stays **`Sahkonhinta_App`** (the C# namespace of the legacy shared project), even though the folder/project is ASCII `SahkoSpot`. The Stage 1 scaffold code is already written in `Sahkonhinta_App`, so the legacy XAML `x:Class` values survive the `git mv` unchanged. |
 | **D7** | **revised at Stage 1** (was: "deferred to Stage 3, keep the template splash"): the template's `MauiSplashScreen`/`Resources/Splash` **and** the `presplash` idea both go away at Stage 3. Verified against the actual legacy project: **there is no `presplash` file anywhere** — the plan's Stage 3 row named a file that does not exist. The legacy app has no splash image at all: its launch screen is `MainTheme`'s `android:windowBackground` = `@color/colorPrimaryDark`. See D8. The template **icon** assets (`MauiIcon`, `@mipmap/appicon`) still stay until Stage 3 replaces them with the legacy mipmaps. |
-| **D8** | **new decision, from the F13 verification** — Stage 3's activity theme: `MainTheme.NoActionBar`, not `MainTheme` and not `Maui.SplashTheme`. Reason: the aar aliases `MainTheme`/`MainTheme.Base` chain to `Maui.MainTheme`, **which keeps an action bar**, and MAUI's `TabbedPage`/page handlers draw their own app bar → two top bars. Stage 3 copies the legacy `styles.xml` verbatim (the palette `<item>`s survive, because the app's `MainTheme` overrides the aar's alias) **and adds** an explicit `<style name="MainTheme.NoActionBar" parent="MainTheme">` carrying the five NoActionBar items MAUI's own alias uses (`windowActionBar=false`, `windowNoTitle=true`, `windowActionModeOverlay`, `actionModeBackground`, `actionModeStyle`), then sets `[Activity(Theme = "@style/MainTheme.NoActionBar")]`. The chain still reaches `Maui.MainTheme` in `values-v35`, so MAUI's `windowOptOutEdgeToEdgeEnforcement` (= `maui_edgetoedge_optout` = true) is inherited — which is what keeps today's insets working under `targetSdk` 35. USER CHECK on device: exactly one top bar, no letterboxing, nav bar in `colorPrimaryDark`. If VS injects a theme of its own into the merged manifest (check `aapt dump xmltree … AndroidManifest.xml` for an `application android:theme`), the explicit activity `Theme` still wins. |
+| **D8** | **Settled during Stage 1 (see F20)** — Stage 3's activity theme: keep the legacy `@style/MainTheme` **name and both references** (manifest `<application android:theme>` and `[Activity(Theme=…)]`) byte-identical, and change **one attribute** in the moved `styles.xml`: `<style name="MainTheme" parent="Maui.MainTheme.NoActionBar">`. Reason: the aar aliases `MainTheme`/`MainTheme.Base` → `Maui.MainTheme`, **which keeps an action bar**, while the shipping app has none — `Screenshot_20230109-145613.jpg` shows page content starting directly under the status bar and `HINNAT \| ASETUKSET` at the bottom — so inheriting that alias would add a second top bar. Parenting `Maui.MainTheme.NoActionBar` keeps every legacy `<item>` in the file (windowBackground / colorPrimary / colorPrimaryDark / colorAccent / navigationBarColor), adds `windowActionBar=false` + `windowNoTitle=true` + the actionMode items, and still reaches `Maui.MainTheme` in `values-v35`, which is where `android:windowOptOutEdgeToEdgeEnforcement` (= `?attr/maui_edgetoedge_optout`, true) is inherited from — that is what keeps today's insets working under `targetSdk` 35. No `Maui.SplashTheme` (D7: no splash asset), and no extra style: `PlatformMauiAppCompatActivity` re-themes only when it sees `maui_splash=true`, so the declared theme is used as-is. USER CHECK on device: exactly one top bar, no letterboxing, status/nav bar in `colorPrimaryDark`, and `aapt dump xmltree … AndroidManifest.xml` still shows `application android:theme=@style/MainTheme`. |
 
 ### H5 What Stage 1 actually contains (19 files)
 
@@ -518,3 +663,48 @@ MAUI 9 API facts recorded for Stages 2–3: `Microsoft.Maui.Storage.Preferences`
 4. If the install fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, that is the F2 signing mismatch: either build with the Play signing config, or uninstall the Play build, re-seed the settings with the Part F `am start` + UI steps and re-run Stage 1's check knowingly (settings will have been wiped once — record it).
 
 No `msbuild`/`dotnet build` was run by the agent at any point (ground rule 1).
+
+### H7 Stages 2 and 3 as actually executed (deviations from the tables above)
+
+Both stages ran as **copies, not `git mv`** (D12), because the legacy projects must stay buildable until Stage 7.
+
+**Stage 2 — `5544e72 stage-2: port shared UI, services and fonts to MAUI (App, MainPage, SettingsStore, fi-FI locale)`**
+
+- `App.xaml(.cs)`, `Services/PriceDataService.cs`, `Services/SettingsStore.cs`, `Price.cs`, `DateExtension.cs` and the six `.ttf` files were copied in byte-identical (verified with `git hash-object`). `Platforms/Android/MainActivity.cs` lost only its `LoadApplication(new App())` line, with a comment saying why (F20).
+- The **`MainPage` UI port was deliberately deferred** to Stage 3: the Stage 1 diagnostic page is what answers F1/F5/F8, and the Aurora UI needs the Stage 3 theme + `styles.xml` + font aliases to render correctly. Consequence: the Stage 2 USER CHECK (tabs, fonts, chart, settings round-trip) cannot pass yet — do it after Stage 3.
+- `AppShell.xaml(.cs)` deleted: MAUI's `TabbedPage` throws while Shell is active.
+- `SettingsStore` is where F1/F8 converge. The plan's sketch (static `Preferences.Get/Set/ContainsKey`) is correct for MAUI 9 — `Microsoft.Maui.Storage.PreferenceManager`'s XML doc says "Replacement for Xamarin Essentials Preferences" — and as executed it additionally:
+  - reads **`Android Preferences.GetFloat` first, then `GetDouble`**, and keeps `Set` writing `PutFloat`. Both the Xamarin.Essentials 1.7.3 release XML doc on nuget.org and `Microsoft.Maui.Essentials.xml` in the installed MAUI pack document the double as "stored as a native float", and Android's `Preferences.Get` will not convert float→double, so a plain `GetDouble` against the Play build's keys would throw `ClassCastException`. ⚠️ The Essentials side is **lineage-verified, not source-verified**: the raw source for the pinned version is not reachable from this machine, so the evidence is the identical XML doc on the 1.7.0 package named in `packages.config`. The fallback makes it safe either way, and the Stage 4 `run-as` snapshot settles it.
+  - **dropped the planned `SettingsStore(Context)` overloads.** The widget's `SahkoHintaWidgetPrefs` container holds different keys and a *string* timestamp; routing it through `Preferences` would change which file is used and lose the user's cached widget data. The widget keeps its own `ISharedPreferences` code.
+- `<Nullable>disable</Nullable>` added to the csproj: the legacy sources predate nullable annotations and produce ~80 warnings in MAUI, which would bury the obsolescence warnings that matter.
+- `<MauiFont Include="Resources\Fonts\*.ttf" />` added, and `MauiProgram.ConfigureFonts` reproduces the six `ExportFont` aliases exactly (including *Medium* → plain `SpaceGrotesk`).
+
+**Stage 3 — `stage-3: port the native Android layer (activity, app widget, WorkManager, resources, theme)`**
+
+- Also carries the **Aurora UI port**, which actually landed in the Stage 2 commit: `MainPage.xaml` (391 lines) and `MainPage.xaml.cs` (651 lines). No-compile verification instead of a build: every `{x:Static …}` maps to a real MAUI 9 public static (`Xamarin.Essentials.DeviceDisplay.MainDisplayInfo` → `Microsoft.Maui.Devices.DeviceDisplay.MainDisplayInfo`, `Microsoft.Maui.Controls.Application.Current`, `…Application.Current.MainPage` → `Microsoft.Maui.Controls.Page`); all `{x:Static}` targets, all 16 `{StaticResource}` keys and all `x:Name` fields were checked against the file itself.
+- **Corrected the earlier note about `Resources/Styles/{Colors,Styles}.xaml`: they are deleted, and that is deliberate.** The shipped page does *not* use the template's `AppThemeColor`/implicit-style dictionary: it declares its own 18-key Aurora palette + styles inside `<TabbedPage.Resources>` (`MainPage.xaml` lines 12-129) and references only those. `App.xaml` therefore has an empty `<Application.Resources>` and there is no `<ResourceDictionary Source="…"/>` to keep in sync. Verified by extracting the file's own `x:Key` list (18) and its `{StaticResource}` list (16) and diffing them: no key is referenced that the page does not define, and the template's two dictionaries define keys the page never uses. If a shared dictionary is ever wanted, those 18 keys move to `Resources/Styles/Colors.xaml` and `App.xaml` merges them — nothing else has to change.
+- `Frame` (10 uses) and `ListView` (2 uses) were **kept**, not converted: both are warning-only in MAUI 9, and converting them is Stage 5's optional item 3.
+- **F21 (new) — Java wrapper names change, and only one of them matters.** .NET for Android generates `crc64<hash>.<Class>` for `[Application]`/`[Activity]`/`[BroadcastReceiver]` types with no explicit `Name=`, hashing the **assembly name** (`SahkoSpot`, not `Sahkonhinta_App.Android`). Harmless for `MainActivity`/`MainApplication`/`BootReceiver`, because the manifest in the same APK is regenerated with the new names. Not harmless for the widget: `AppWidgetManager` stores the provider component in the placed-widget record, which is why `PriceWidgetProvider` keeps `Name="com.sahkonhinta.widget.PriceWidgetProvider"` character-for-character.
+- **F22 (new) — `AndroidResgenNamespace` defaults to `$(RootNamespace)`** (`Xamarin.Android.Common.targets` line 920, 35.0.78 pack), so the generated designer would declare `Resource` in `Sahkonhinta_App` while the legacy designer declared it in `Sahkonhinta_App.Droid`. As executed the csproj **pins** `Sahkonhinta_App.Droid`, which keeps the legacy code's bare `Resource.` lookups and both `using Resource = …` aliases working unchanged. (D6's suggestion of `Sahkonhinta_App` works too but needs the aliases rewritten.)
+- The **theme chain** (F20/D8) is as prescribed: `Platforms/Android/Resources/values/styles.xml` keeps the style *name* `MainTheme` and changes only the parent to `Maui.MainTheme.NoActionBar`, and `MainActivity` still says `Theme = "@style/MainTheme"`. The aar's own `MainTheme` alias is overridden by the app's file of the same name, which is what resource merging is for.
+
+### H8 Stage 3 (native layer) + Stage 4 build-mechanism findings, 2026-12-04
+
+All of this was verified by reading the installed SDK/MSBuild files and the shipped assemblies — **no build was run** (ground rule 1), so it is static evidence, not build output.
+
+**What Stage 3 actually moved** (copies, hashes compared with `git hash-object`): `Platforms/Android/{MainActivity.cs, MainApplication.cs, PriceWidgetProvider.cs, WidgetUpdateService.cs, NotificationHelper.cs, AndroidManifest.xml}` plus `Platforms/Android/Resources/` = `drawable/` ×5, `layout/widget_layout.xml`, `xml/widget_info.xml`, `values/{styles,strings,colors}.xml`, five `mipmap-*/icon.png` + `launcher_foreground.png` pairs, and `mipmap-anydpi-v26/{icon,icon_round}.xml`. Not copied (F9): `layout/simple_widget_layout.xml`, `Resources/AboutResources.txt`, `Resources/Resource.designer.cs` (regenerated), `Assets/*.ttf`, `Assets/presplash.png`. The legacy `values/colors.xml` is **not** copied verbatim — `launcher_background` + the three MAUI theme keys live in the one `values/colors.xml` the MAUI project can have.
+
+**F23 — native resources need no `<AndroidResource>` item, but the SDK glob is only one folder deep.** `Microsoft.Maui.Controls.SingleProject.Before.targets` (L10, L39–42) sets `EnableDefaultAndroidItems=false`, `MonoAndroidResourcePrefix=Platforms\Android\Resources` and picks up `Platforms\Android\AndroidManifest.xml` automatically; `Microsoft.Maui.Controls.Globs.props` (L44–55) then includes `$(MonoAndroidResourcePrefix)/*/*.xml|*.axml|*.png|*.jpg|*.gif`, `font/*.t[tf]c`, `raw/*`. Every migrated file sits at exactly that depth, so an added `**` glob would only duplicate items. Anything two folders deep, or a file type outside that list, still needs an explicit item.
+
+**F24 — MAUI's Android `Preferences` writes the same native type in the same file as Xamarin.Essentials 1.7.** String-probing the shipped `Microsoft.Maui.Essentials.dll` (9.0.111, `lib/net9.0-android35.0`) shows `GetDefaultSharedPreferences`, `GetSharedPreferences`, `PutFloat`/`GetFloat`/`PutInt`/`PutLong`/`PutString` and no `xamarinessentials` string anywhere. Consequences: (a) MAUI's default container is the AndroidX default file `<package>_preferences.xml`, i.e. the legacy app's settings file; (b) a MAUI *named* container is literally `GetSharedPreferences(name)` → `<name>.xml`, so asking for the container name `com.companyname.s_hk_hinta_app.xamarinessentials` reads exactly the file Essentials 1.7 used — that is what `SettingsStore.LegacyContainer` does, and MAUI will never read it by itself; (c) a MAUI `double` goes in through `PutFloat`, the type the legacy keys were written with, so the values round-trip without a cast.
+
+**F25 — the port subclasses `MauiAppCompatActivity`, not the template's `MauiActivity`.** `Microsoft.Maui.MauiAppCompatActivity` (9.0.111, `src/Core/src/Platform/Android/`) is the direct equivalent of `FormsAppCompatActivity`: it does the host init `Forms.Init` used to do, and it does *not* add a splash-window step. Keeping it means the legacy `[Activity(...)]` attribute (label, `@mipmap/icon`, `@style/MainTheme`, `ConfigurationChanges`) and the permission/locale code stay byte-identical. Two related checks: `LoadApplication` does not exist anywhere in `Microsoft.Maui.dll` 9.0.111 (string-probed), and neither that class nor `MauiApplication` exposes a static `Instance` — which is fine, because no code in either tree ever used one (`grep` for `Instance` finds only `AppWidgetManager.GetInstance` and `WorkManager.GetInstance`). The MAUI host instead reaches the page through `MauiProgram.CreateMauiApp()` ← `MainApplication.CreateMauiApp()`.
+
+**F26 — the shipped manifest is smaller than the draft plan assumed, and three plan rows were wrong about it.** `Sähköhinta App.Android/Properties/AndroidManifest.xml` is 13 lines: `installLocation="auto"`, `uses-sdk 31/34`, four permissions (`ACCESS_NETWORK_STATE`, `INTERNET`, `RECEIVE_BOOT_COMPLETED`, `POST_NOTIFICATIONS`) and `<application android:label="SähköSpot.Android" android:theme="@style/MainTheme">`. It has **no** `WAKE_LOCK`, **no** `FOREGROUND_SERVICE`, **no** `org.apache.http.legacy` `uses-library`, **no** `icon`/`roundIcon`/`supportsRtl`/`allowBackup` on `<application>`, and it *does* have `ACCESS_NETWORK_STATE`, which the first MAUI draft dropped. The Stage 3 manifest is now that file minus the generated attributes, and the app label is deliberately kept as `SähköSpot.Android` even though `<ApplicationTitle>SähköSpot</ApplicationTitle>` generates an unused `app_name` string — the launcher title comes from `[Activity(Label = "SähköSpot")]`, and renaming the entry in Settings > Apps is not part of the migration. Consequences for the Part F check: `aapt dump xmltree` should show exactly those four permissions plus whatever the MAUI/AndroidX aars add, and no `allowBackup` (so the platform default, false) — which confirms the note in MAUI10-FACTS-AND-DECISIONS.md U7: Android auto-backup is **not** protecting these settings today, so the settings-preservation test has to be a real upgrade install, never a data wipe.
+
+**Stage 4 — as executed it is three things, all already in the tree:**
+1. `fi-FI` culture (F19/D2): set in `MauiProgram.CreateMauiApp()` on the UI thread *and* in `MainActivity.SetLocale()`, which now runs **before** `base.OnCreate`. No `DefaultThreadCurrentCulture`, nothing in `MainApplication` (its comment says why).
+2. POST_NOTIFICATIONS: the legacy hand-rolled flow (request code 1001, `Tiramisu` guard, widget re-trigger on grant) is kept, with a comment recording why MAUI's `Permissions` API was not swapped in.
+3. Receiver identity: pinned by `Name="com.sahkonhinta.widget.PriceWidgetProvider"` (F21), so the `[Register(DoNotGenerateAcw)]` fallback in Stage 4's plan row is not needed — Part F step 3 confirms it from the merged manifest.
+
+Nothing else changed in Stage 4, so its commit is the verification runbook (Part F, rewritten for the paths that exist on this machine) plus these notes.

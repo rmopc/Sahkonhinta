@@ -25,9 +25,22 @@
 		<!-- The ported Xamarin code predates nullable reference types (plan Part D, Stage 1). -->
 		<Nullable>disable</Nullable>
 
-		<!-- Display name -> merged manifest android:label. The legacy build put
-		     "SähköSpot.Android" on <application> and "SähköSpot" on the activity; the
-		     activity label is what the launcher showed, and that is what we keep. -->
+		<!--
+		  Stage 3: namespace of the generated Resource.designer.cs. Verified: Xamarin.Android.Common.targets
+		  line 920 of the Microsoft.Android.Sdk.Windows 35.0.78 pack defaults AndroidResgenNamespace to
+		  $(RootNamespace), and the legacy project declared Resource in namespace
+		  Sahkonhinta_App.Droid (legacy Resources/Resource.designer.cs line 13), because its RootNamespace
+		  was Sahkonhinta_App.Droid (legacy csproj line 10). Pinning it here lets the moved native code
+		  refer to resources exactly as it did before; the C# app namespace is Sahkonhinta_App, so
+		  ambient lookup would not find it.
+		-->
+		<AndroidResgenNamespace>Sahkonhinta_App.Droid</AndroidResgenNamespace>
+
+		<!-- Display name -> the app_name string resource. It is deliberately NOT wired to
+		     android:label: the shipped manifest puts "SähköSpot.Android" on <application> and
+		     "SähköSpot" on the activity, the activity label is what the launcher showed, and
+		     Platforms\Android\AndroidManifest.xml keeps that label verbatim. Changing the entry
+		     in Settings > Apps is not part of the migration (finding F26). -->
 		<ApplicationTitle>SähköSpot</ApplicationTitle>
 
 		<!-- App Identifier: never change. This package id is what keeps the Play install,
@@ -50,23 +63,38 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<!-- App Icon -->
-		<!-- D7 (deferred to Stage 3, deliberately): the plan drops the template icon/splash,
-		     because launcher identity comes from the migrated mipmap-* resources and
-		     [Activity(Icon = "@mipmap/icon")]. Keeping the template pair until Stage 3 keeps
-		     every stage buildable — the manifest below still points at @mipmap/appicon. -->
-		<MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#512BD4" />
+		<!-- D7 (Stage 3, done): the template's AppIcon/Splash/Styles resources and the
+		     MauiIcon + MauiSplashScreen items are gone. Launcher identity comes from the
+		     migrated native resources instead: Platforms\Android\Resources\mipmap-anydpi-v26\
+		     icon.xml + icon_round.xml (adaptive icon) with the icon.png / launcher_foreground.png
+		     density folders, referenced only by [Activity(Icon = "@mipmap/icon")]; the shipped
+		     manifest carries no android:icon at all (finding F26). The name "@mipmap/icon" is the
+		     same one the installed Play build uses, so the icon survives the upgrade install unchanged.
+		     No MAUI splash screen either: the legacy app had none (MainActivity stays on
+		     @style/MainTheme, not @style/Maui.SplashTheme). -->
 
-		<!-- Splash Screen -->
-		<MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#512BD4" BaseSize="128,128" />
+		<!-- Images: there is no MauiImage glob. The template's Resources\Images folder was
+		     deleted in Stage 1 and the legacy native drawables live in
+		     Platforms\Android\Resources\drawable (picked up as AndroidResource by the SDK glob).
 
-		<!-- Images: the template's Resources\Images folder (dotnet_bot.png) was deleted in
-		     Stage 1, and the legacy drawables land in Platforms\Android\Resources\drawable
-		     (Stage 3), so there is no MauiImage glob here. -->
+		     Verified against the installed SDK: with SingleProject=true,
+		     Microsoft.Maui.Controls.SingleProject.Before.targets L10 sets EnableDefaultAndroidItems
+		     to false (so the Android SDK's own Resources glob is off) and L39-42 set
+		     MonoAndroidResourcePrefix to Platforms\Android\Resources; Microsoft.Maui.Controls.Globs.props
+		     L44-55 then globs that folder ONE level deep:
+		       */*.xml, */*.axml, */*.png, */*.jpg, */*.gif, font/*.t[tf]c, raw/*
+		     Every file moved in Stage 3 sits at exactly that depth, so no <AndroidResource> item is
+		     needed - and adding a ** glob would duplicate the SDK's items. If a resource is ever put
+		     two folders deep (or is a file type not in that list), it needs an explicit item. -->
 
-		<!-- Custom Fonts (the template's OpenSans pair for now; the six Space Grotesk / Inter
-		     aliases arrive with Stage 2 and MauiProgram.ConfigureFonts) -->
-		<MauiFont Include="Resources\Fonts\*" />
+		<!-- Fonts: the six files copied from the legacy shared project's Fonts\ folder
+		     (SpaceGrotesk-Medium/SemiBold/Bold + Inter-Regular/SemiBold/Bold). They are
+		     registered as the same six aliases in MauiProgram.ConfigureFonts, which is the
+		     MAUI replacement for the legacy [assembly: ExportFont(..., Alias = ...)]
+		     attributes in Sähköhinta App/Sähköhinta App/AssemblyInfo.cs. The aliases are
+		     load-bearing: MainPage.xaml says FontFamily="Inter", "SpaceGroteskSemiBold"
+		     and "SpaceGroteskBold". -->
+		<MauiFont Include="Resources\Fonts\**" />
 
 		<!-- Raw Assets (also remove the "Resources\Raw" prefix) -->
 		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
