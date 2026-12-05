@@ -54,6 +54,39 @@ function Invoke-Adb([string[]]$adbg) {
     & $adb @adbg 2>&1 | ForEach-Object { $_.ToString() }
 }
 
+function Ensure-AdbServer {
+    # Start the adb daemon *detached* before anything else talks to adb. If the first adb call in this
+    # script has to cold-start the daemon, the daemon outlives that call and keeps whatever handles it
+    # inherited - and every PowerShell redirection/pipe goes through a handle. The reader then never
+    # sees EOF: the script prints its whole report and the calling process still sits there hours later
+    # (killing the adb.exe releases it, which is how this was confirmed on 2026-12-05). A detached
+    # Start-Process without redirection gives the child a fresh window instead of our handles, so the
+    # daemon inherits nothing. Do NOT add -Wait (hangs on adb) and do NOT add -RedirectStandardOutput
+    # (that alone makes Start-Process inherit the parent's handles and the hang comes back). Measured:
+    # returns in 0.06 s here, the piped probes then run in ~2 s.
+    Start-Process -FilePath $adb -ArgumentList 'start-server' -WindowStyle Hidden
+    Start-Sleep -Milliseconds 900
+}
+
+function Get-AdbDevices {
+    & $adb devices -l 2>&1 | ForEach-Object { $_.ToString() }
+}
+
+function Skip-NoDevice {
+    Write-Host '  skipped: no phone attached (attach it and re-run this script).' -ForegroundColor Yellow
+}
+
+function Get-AdbDevices {
+    # Same handle problem as Start-AdbServerQuietly, but for the probe that needs the output: if the
+    # daemon happens to (re)start here, it inherits this PowerShell pipeline and the pipeline never
+    # closes. Let the client write to files and read them back instead of piping.
+    $o = Join-Path ([System.IO.Path]::GetTempPath()) 'sahko-adb-devices-out.txt'
+    $e = Join-Path ([System.IO.Path]::GetTempPath()) 'sahko-adb-devices-err.txt'
+    Start-Process -FilePath $adb -ArgumentList 'devices', '-l' -NoNewWindow -Wait -RedirectStandardOutput $o -RedirectStandardError $e
+    Get-Content -Path $o -ErrorAction SilentlyContinue
+    Get-Content -Path $e -ErrorAction SilentlyContinue
+}
+
 function Find-Tool([string]$name, [string]$override) {
     if ($override) { if (Test-Path $override) { return (Resolve-Path $override).Path } }
     $cmd = Get-Command $name -ErrorAction SilentlyContinue
@@ -113,12 +146,15 @@ if (-not $adb) {
 Write-Head '0. Tooling + device'
 Write-Host "adb    : $adb"
 Write-Host "aapt   : $(if ($aapt) { $aapt } else { 'NOT FOUND - manifest dump skipped' })"
-$devLines = & $adb devices -l 2>&1 | ForEach-Object { $_.ToString() }
+Ensure-AdbServer
+$devLines = Get-AdbDevices
 $devLines | ForEach-Object { Write-Host $_ }
 $script:HasDevice = [bool]($devLines | Where-Object { $_ -match '^(emulator-|[A-Za-z0-9._:-]+)\s+(device|unauthorized|offline)\b' })
-$sdk = (Invoke-Adb @('shell', 'getprop', 'ro.build.version.sdk') | Select-Object -Last 1)
-$rel = (Invoke-Adb @('shell', 'getprop', 'ro.build.version.release') | Select-Object -Last 1)
-Write-Host "device : SDK $sdk (Android $rel)"
+if ($script:HasDevice) {
+    $sdk = (Invoke-Adb @('shell', 'getprop', 'ro.build.version.sdk') | Select-Object -Last 1)
+    $rel = (Invoke-Adb @('shell', 'getprop', 'ro.build.version.release') | Select-Object -Last 1)
+    Write-Host "device : SDK $sdk (Android $rel)"
+}
 if (-not $script:HasDevice) {
     Write-Host ''
     Write-Host '  NO DEVICE ATTACHED - probes 1-6 need the phone (USB debugging on). Attach it and re-run.' -ForegroundColor Yellow
@@ -126,17 +162,24 @@ if (-not $script:HasDevice) {
 }
 
 Write-Head '1. Is the package installed, and with which identity? (Part F: versionCode 2)'
-$pkg = Invoke-Adb @('shell', 'dumpsys', 'package', $Package)
-if (-not $pkg) { Write-Host 'no output - device offline?' -ForegroundColor Yellow }
-$pkg | Select-String -Pattern 'versionCode|versionName|minSdk|targetSdk|flags=|pkgFlags=' |
-    ForEach-Object { "  " + $_.Line.Trim() }
-Write-Host '  expected: versionCode=2 versionName=1.1 minSdk=31 targetSdk=35 (csproj L66 + TFM; Stage 5b raises targetSdk to 36)'
-Write-Host '  and pkgFlags should contain DEBUGGABLE while you are still running Debug builds (probe 2/3 need it)'
+if (-not $script:HasDevice) {
+    Skip-NoDevice
+} else {
+    $pkg = Invoke-Adb @('shell', 'dumpsys', 'package', $Package)
+    if (-not $pkg) { Write-Host 'no output - device offline?' -ForegroundColor Yellow }
+    $pkg | Select-String -Pattern 'versionCode|versionName|minSdk|targetSdk|flags=|pkgFlags=' |
+        ForEach-Object { "  " + $_.Line.Trim() }
+    Write-Host '  expected: versionCode=2 versionName=1.1 minSdk=31 targetSdk=35 (csproj L66 + TFM; Stage 5b raises targetSdk to 36)'
+    Write-Host '  and pkgFlags should contain DEBUGGABLE while you are still running Debug builds (probe 2/3 need it)'
+}
 
-$prefsList = Invoke-Adb @('shell', 'run-as', $Package, 'ls', 'shared_prefs')
-$script:RunAsBlocked = (($prefsList -join ' ') -match 'not debuggable|run-as:|Permission denied')
+$prefsList = @()
+if ($script:HasDevice) { $prefsList = Invoke-Adb @('shell', 'run-as', $Package, 'ls', 'shared_prefs') }
+$script:RunAsBlocked = -not $script:HasDevice -or (($prefsList -join ' ') -match 'not debuggable|run-as:|Permission denied')
 Write-Head '2. Settings survived the upgrade install? (default SharedPreferences)'
-if ($RunAsBlocked) {
+if (-not $script:HasDevice) {
+    Skip-NoDevice
+} elseif ($RunAsBlocked) {
     Write-Host "  run-as refused: $($prefsList -join ' ')" -ForegroundColor Yellow
     Write-Host '  run-as only works on a DEBUGGABLE build, i.e. a Debug build. A Release APK cannot be read this way'
     Write-Host '  (no root), and this app declares no allowBackup, so "adb backup" cannot read it either.'
@@ -150,7 +193,9 @@ if ($RunAsBlocked) {
 }
 
 Write-Head '3. Widget cache (the placed widget keeps working across the update)'
-if ($RunAsBlocked) {
+if (-not $script:HasDevice) {
+    Skip-NoDevice
+} elseif ($RunAsBlocked) {
     Write-Host '  skipped: run-as refused (see probe 2).' -ForegroundColor Yellow
 } else {
     Invoke-Adb @('shell', 'run-as', $Package, 'cat', "$WidgetPrefs.xml") |
@@ -159,7 +204,9 @@ if ($RunAsBlocked) {
 }
 
 if ($Snapshot) {
-    if ($RunAsBlocked) {
+    if (-not $script:HasDevice) {
+        Write-Host '-Snapshot needs a connected phone: nothing was saved.' -ForegroundColor Red
+    } elseif ($RunAsBlocked) {
         Write-Host '-Snapshot needs a debuggable build: nothing was saved.' -ForegroundColor Red
     } else {
     New-Item -ItemType Directory -Force -Path $SnapshotDir | Out-Null
@@ -174,6 +221,11 @@ if ($Snapshot) {
 
 if ($CompareSnapshot) {
     Write-Head '3b. Snapshot diff (the H11 settings-continuity test)'
+    if (-not $script:HasDevice) {
+        Write-Host '  no phone attached: the "after" side of the diff would be empty, which would look like lost' -ForegroundColor Red
+        Write-Host '  settings. Attach the phone and re-run -CompareSnapshot (the script stops here).' -ForegroundColor Red
+        return
+    }
     if (-not (Test-Path $SnapshotDir)) { Write-Host "no snapshot in $SnapshotDir" -ForegroundColor Red; return }
     # widget_updated is a timestamp that moves on its own; the test is about the settings keys.
     $ignore = @('widget_updated')
@@ -209,7 +261,9 @@ Write-Host '  new APK does not contain, which can stop the 15-minute widget refr
 $jobs = Invoke-Adb @('shell', 'dumpsys', 'jobinfo')
 $pat = [regex]::Escape($Package) + '|WidgetUpdateWorker|md5'
 $mine = $jobs | Select-String -Pattern $pat
-if (-not $mine) {
+if (-not $script:HasDevice) {
+    Skip-NoDevice
+} elseif (-not $mine) {
     Write-Host '  no JobScheduler jobs naming this package right now (nothing persisted yet, or the app'
     Write-Host '  has not been started since boot) - re-run this probe ~15 min after opening the app.' -ForegroundColor Yellow
 } else {
@@ -259,10 +313,14 @@ if ($aapt) {
 }
 
 Write-Head '5. Font parity (H13): does the shipped build really load the six fonts?'
-Invoke-Adb @('logcat', '-d', '-s', 'Mono', 'MonoDroid', 'Graphics', 'Microsoft.Maui', 'System.err') |
-    Select-String -Pattern 'Unable to load font|Font.*not found|Failed to find font' |
-    ForEach-Object { "    " + $_.Line }
-Write-Host '    no output above = no font-loading failure logged (H13: the legacy app DID fail these, so "no output" is a real change)'
+if (-not $script:HasDevice) {
+    Skip-NoDevice
+} else {
+    Invoke-Adb @('logcat', '-d', '-s', 'Mono', 'MonoDroid', 'Graphics', 'Microsoft.Maui', 'System.err') |
+        Select-String -Pattern 'Unable to load font|Font.*not found|Failed to find font' |
+        ForEach-Object { "    " + $_.Line }
+    Write-Host '    no output above = no font-loading failure logged (H13: the legacy app DID fail these, so "no output" is a real change)'
+}
 
 Write-Head "5b. Expected warnings in the VS build output (read-only check; no MSBuild here)"
 Write-Host '    Build > Clean Solution, then Build > Build Solution. Open View > Error List and set the'
