@@ -12,10 +12,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 // Stage 3: the generated Resource class is pinned by <AndroidResgenNamespace> in
-// SahkoSpot.csproj to Sahkonhinta_App.Droid.Resource — the same namespace the legacy
-// Resources/Resource.designer.cs (line 13) declared it in, so this alias is what the
-// legacy file's ambient lookup resolved to. Everything else in this file is unchanged, so
-// the [BroadcastReceiver]/[Service]/[MetaData] attributes keep the widget's stable Java names.
+// SahkoSpot.csproj to Sahkonhinta_App.Droid. Legacy declared it in Sähköhinta_App.Droid
+// (with the ä; legacy Resources/Resource.designer.cs line 13) and this file aliased it the
+// same way, so the alias below is the legacy one with the ä dropped, matching this
+// project's all-ASCII namespace layout. Everything else in this file is unchanged, so the
+// [BroadcastReceiver]/[Service]/[MetaData] attributes keep the widget's stable Java names.
 using Resource = global::Sahkonhinta_App.Droid.Resource;
 
 namespace Sahkonhinta_App.Droid

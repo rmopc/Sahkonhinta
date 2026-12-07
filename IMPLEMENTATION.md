@@ -219,6 +219,8 @@ Fix at Stage 4, keeping decision D2's "UI-thread scope only" intent:
 
 Do **not** put it in `MainApplication.OnCreate` with `DefaultThreadCurrentCulture`: that re-cultures the WorkManager thread and changes the widget's number formatting (F6), which is a visible change to a widget the user already has placed.
 
+> **Correction (2026-12-07, code review):** the mechanism sentence above is wrong. `MauiProgram.CreateMauiApp()` does not run inside the activity's `base.OnCreate` — with a `[Application]` class it runs from `MainApplication.OnCreate` at **process start**, on the main thread. The Stage 4 code (plain `CurrentCulture`/`CurrentUICulture` in `MauiProgram`) is unaffected — it still never touches other threads, so the `DefaultThreadCurrentCulture` warning above stands — but the pin now applies to **every** process, including widget-only and boot-receiver processes. The legacy app had no `[Application]` class, so those processes formatted with the *device* locale: on a non-Finnish device the widget's decimal separator now differs from the shipped build. On the fi-FI test device (and the app's actual audience) the two are identical, so the Stage 4 USER CHECK is unaffected. The `MauiProgram.cs` comment carries the same correction.
+
 ---
 
 ### F20 🔎 How the MAUI 9 theme actually reaches the activity — and why the legacy `@style/MainTheme` is the right answer

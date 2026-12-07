@@ -9,12 +9,17 @@ public static class MauiProgram
 	{
 		// F19 / IMPLEMENTATION.md Part F: the released app forces fi-FI in
 		// MainActivity.SetLocale(), and every number on screen and in the widget is
-		// formatted with it ("3,21 s. / kWh"). On .NET MAUI the UI thread's culture is
-		// already the Android locale, but it is not forced anywhere, so pin it here as
-		// well - this runs on the UI thread, before any page or widget formatter is
-		// touched. Deliberately *not* CultureInfo.DefaultThreadCurrentCulture: that would
-		// also re-culture the WorkManager worker thread, whose format providers are
-		// captured by the widget process at startup (see IMPLEMENTATION.md Part F).
+		// formatted with it ("3,21 s. / kWh"). On .NET MAUI nothing is forced anywhere,
+		// so pin it here. Note the mechanism is NOT what F19 originally said: with a
+		// [Application] class, CreateMauiApp() runs from MainApplication.OnCreate at
+		// *process start* on the main thread - not inside the activity's base.OnCreate.
+		// That means widget-only processes (widget-update broadcast, boot receiver) get
+		// the pin too, whereas the legacy app had no [Application] class and those
+		// processes kept the device locale; on a non-Finnish device the widget's decimal
+		// separator therefore differs from the shipped build (same on a fi-FI device).
+		// Deliberately *not* CultureInfo.DefaultThreadCurrentCulture: that would also
+		// re-culture the WorkManager worker thread, whose format providers are captured
+		// by the widget process at startup (see IMPLEMENTATION.md Part F).
 		var fi = new System.Globalization.CultureInfo("fi-FI");
 		System.Globalization.CultureInfo.CurrentCulture = fi;
 		System.Globalization.CultureInfo.CurrentUICulture = fi;

@@ -29,13 +29,16 @@
 		<Nullable>disable</Nullable>
 
 		<!--
-		  Stage 3: namespace of the generated Resource.designer.cs. Verified: Xamarin.Android.Common.targets
-		  line 920 of the Microsoft.Android.Sdk.Windows 35.0.78 pack defaults AndroidResgenNamespace to
-		  $(RootNamespace), and the legacy project declared Resource in namespace
-		  Sahkonhinta_App.Droid (legacy Resources/Resource.designer.cs line 13), because its RootNamespace
-		  was Sahkonhinta_App.Droid (legacy csproj line 10). Pinning it here lets the moved native code
-		  refer to resources exactly as it did before; the C# app namespace is Sahkonhinta_App, so
-		  ambient lookup would not find it.
+		  Stage 3: namespace of the generated Resource.designer.cs. Verified: line 920 of
+		  Xamarin.Android.Common.targets in the Microsoft.Android.Sdk.Windows 35.0.78 pack
+		  defaults AndroidResgenNamespace to $(RootNamespace), which here would be
+		  Sahkonhinta_App. The legacy project instead declared Resource in
+		  Sähköhinta_App.Droid (WITH the ä: legacy csproj line 10's RootNamespace and legacy
+		  Resources/Resource.designer.cs line 13 agree), and the legacy files reached it via an
+		  explicit `using Resource = ...` alias. Pinning it to Sahkonhinta_App.Droid (no ä) makes
+		  the designer's namespace match the namespace the moved native files declare, so the
+		  aliases in NotificationHelper.cs / PriceWidgetProvider.cs - the legacy aliases with the
+		  ä dropped - resolve to it.
 		-->
 		<AndroidResgenNamespace>Sahkonhinta_App.Droid</AndroidResgenNamespace>
 

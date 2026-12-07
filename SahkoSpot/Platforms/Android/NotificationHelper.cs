@@ -6,11 +6,11 @@ using Android.OS;
 using Android.Util;
 using System;
 using System.Linq;
-// Stage 3: same Resource alias fix as in PriceWidgetProvider.cs. The generated resource designer
-// is emitted in Sahkonhinta_App.Droid (SahkoSpot.csproj pins AndroidResgenNamespace to that,
-// because the MAUI default would put it in the root namespace Sahkonhinta_App instead), which is
-// the same namespace the legacy project's Resource.designer.cs used - so the legacy
-// `using Resource = ...;` lines are carried unchanged.
+// Stage 3: same Resource alias fix as in PriceWidgetProvider.cs. The generated resource
+// designer is emitted in Sahkonhinta_App.Droid (SahkoSpot.csproj pins AndroidResgenNamespace
+// to that, since the SDK default would put it in the root namespace instead); legacy emitted
+// it in Sähköhinta_App.Droid (with the ä) and this file aliased it the same way, so the alias
+// below is the legacy one with the ä dropped - not carried unchanged.
 using Resource = global::Sahkonhinta_App.Droid.Resource;
 
 namespace Sahkonhinta_App.Droid
