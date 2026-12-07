@@ -68,16 +68,12 @@ function Ensure-AdbServer {
     Start-Sleep -Milliseconds 900
 }
 
-function Get-AdbDevices {
-    & $adb devices -l 2>&1 | ForEach-Object { $_.ToString() }
-}
-
 function Skip-NoDevice {
     Write-Host '  skipped: no phone attached (attach it and re-run this script).' -ForegroundColor Yellow
 }
 
 function Get-AdbDevices {
-    # Same handle problem as Start-AdbServerQuietly, but for the probe that needs the output: if the
+    # Same handle problem as Ensure-AdbServer, but for the probe that needs the output: if the
     # daemon happens to (re)start here, it inherits this PowerShell pipeline and the pipeline never
     # closes. Let the client write to files and read them back instead of piping.
     $o = Join-Path ([System.IO.Path]::GetTempPath()) 'sahko-adb-devices-out.txt'
@@ -149,7 +145,12 @@ Write-Host "aapt   : $(if ($aapt) { $aapt } else { 'NOT FOUND - manifest dump sk
 Ensure-AdbServer
 $devLines = Get-AdbDevices
 $devLines | ForEach-Object { Write-Host $_ }
-$script:HasDevice = [bool]($devLines | Where-Object { $_ -match '^(emulator-|[A-Za-z0-9._:-]+)\s+(device|unauthorized|offline)\b' })
+# Only a "device" state is usable: an unauthorized/offline device answers every later
+# `adb shell` probe with an error, so it counts as no device (probes 1-6 then skip cleanly).
+$script:HasDevice = [bool]($devLines | Where-Object { $_ -match '^(emulator-|[A-Za-z0-9._:-]+)\s+device\b' })
+if (-not $script:HasDevice -and ($devLines | Where-Object { $_ -match '\s+(unauthorized|offline)\b' })) {
+    Write-Host '  a phone is listed but unauthorized/offline - accept the USB-debugging prompt on the phone, then re-run.' -ForegroundColor Yellow
+}
 if ($script:HasDevice) {
     $sdk = (Invoke-Adb @('shell', 'getprop', 'ro.build.version.sdk') | Select-Object -Last 1)
     $rel = (Invoke-Adb @('shell', 'getprop', 'ro.build.version.release') | Select-Object -Last 1)
@@ -275,17 +276,18 @@ Write-Host '  If a stale md5 job shows up: IMPLEMENTATION.md H18 has the one-lin
 
 if ($aapt) {
     Write-Head '4. Merged manifest of the built APK (Part F identity + permissions)'
+    $binDir = Join-Path $PSScriptRoot 'SahkoSpot\bin'
     if (-not $Apk) {
-        $Apk = (Get-ChildItem 'SahkoSpot\bin' -Recurse -Filter '*-Signed.apk' -ErrorAction SilentlyContinue |
+        $Apk = (Get-ChildItem $binDir -Recurse -Filter '*-Signed.apk' -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
         if (-not $Apk) {
-            $Apk = (Get-ChildItem 'SahkoSpot\bin' -Recurse -Filter '*.apk' -ErrorAction SilentlyContinue |
+            $Apk = (Get-ChildItem $binDir -Recurse -Filter '*.apk' -ErrorAction SilentlyContinue |
                     Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
         }
     }
     if (-not $Apk -or -not (Test-Path $Apk)) {
         Write-Host 'no APK under SahkoSpot\bin - build in Visual Studio first, or pass -Apk <path>.' -ForegroundColor Yellow
-        $aab = Get-ChildItem 'SahkoSpot\bin' -Recurse -Filter '*.aab' -ErrorAction SilentlyContinue |
+        $aab = Get-ChildItem $binDir -Recurse -Filter '*.aab' -ErrorAction SilentlyContinue |
                Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if ($aab) {
             Write-Host "  there IS a bundle here: $($aab.FullName)" -ForegroundColor Yellow
