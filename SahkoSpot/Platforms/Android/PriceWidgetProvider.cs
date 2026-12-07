@@ -19,6 +19,19 @@ using System.Threading.Tasks;
 // [BroadcastReceiver]/[Service]/[MetaData] attributes keep the widget's stable Java names.
 using Resource = global::Sahkonhinta_App.Droid.Resource;
 
+// Porting this file into the MAUI project surfaced CS0104 on every unqualified Color/Paint:
+// MAUI's implicit global usings (Microsoft.Maui.Controls.Globs.props, on because of
+// <ImplicitUsings>) import Microsoft.Maui.Graphics, which publicly defines Color, Paint, Rect,
+// Point, PointF, Size and friends — the same names Android.Graphics defines. This file imports
+// Android.Graphics too, so both land in scope at the compilation-unit level and every use is
+// ambiguous. Xamarin.Forms added no global using, which is why the identical legacy code
+// compiled clean. A using alias outranks namespace imports at the same level, so these pin the
+// names back to Android.Graphics — exactly what the legacy code meant — and nothing below
+// changes. (MainPage.xaml.cs uses the Maui Color/Rect on purpose and imports no Android.Graphics,
+// so it must stay un-aliased.)
+using Color = Android.Graphics.Color;
+using Paint = Android.Graphics.Paint;
+
 namespace Sahkonhinta_App.Droid
 {
     [BroadcastReceiver(Label = "SähköSpot", Exported = true, Name = "com.sahkonhinta.widget.PriceWidgetProvider")]

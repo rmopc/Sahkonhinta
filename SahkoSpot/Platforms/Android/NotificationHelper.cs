@@ -13,6 +13,15 @@ using System.Linq;
 // below is the legacy one with the ä dropped - not carried unchanged.
 using Resource = global::Sahkonhinta_App.Droid.Resource;
 
+// Same CS0104 fix as in PriceWidgetProvider.cs: MAUI's implicit global using
+// Microsoft.Maui.Graphics defines Color, Paint and Rect (verified public in the 9.0.111
+// net9.0-android35.0 assembly), clashing with the Android.Graphics ones this file imports.
+// The aliases pin the three names this file actually uses back to Android.Graphics, restoring
+// the legacy meaning; nothing below changes.
+using Color = Android.Graphics.Color;
+using Paint = Android.Graphics.Paint;
+using Rect = Android.Graphics.Rect;
+
 namespace Sahkonhinta_App.Droid
 {
     public static class NotificationHelper

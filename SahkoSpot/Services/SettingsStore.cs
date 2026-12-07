@@ -8,7 +8,7 @@ namespace Sahkonhinta_App.Services
     ///
     /// MAUI's default Preferences container is the same SharedPreferences file
     /// Xamarin.Essentials 1.7 used — both call AndroidX PreferenceManager.GetDefaultSharedPreferences,
-    /// which is the "<package>_preferences" file — so the legacy-container lookup below
+    /// which is the "&lt;package&gt;_preferences" file — so the legacy-container lookup below
     /// is normally a no-op. It exists so that a build which used a *named* Essentials container
     /// can never lose the values, and so that every settings access in the app goes through one
     /// place we can verify with one adb command (Part F).
@@ -40,9 +40,9 @@ namespace Sahkonhinta_App.Services
 
         /// <summary>
         /// True when the key exists in either container. MainPage.xaml.cs keeps the legacy
-        /// "if (ContainsKey) … else <hard-coded default>" shape — the else branch uses 1.0,
-        /// not the 1.10 default of the Get call — so the existence check has to be part of
-        /// the wrapper rather than folded into Get.
+        /// "if (ContainsKey) … else fall back to a hard-coded default" shape — the else
+        /// branch uses 1.0, not the 1.10 default of the Get call — so the existence check
+        /// has to be part of the wrapper rather than folded into Get.
         /// </summary>
         public static bool ContainsKey(string key) =>
             Preferences.ContainsKey(key) || Preferences.ContainsKey(key, LegacyContainer);
