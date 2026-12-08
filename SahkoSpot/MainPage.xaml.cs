@@ -7,6 +7,13 @@ using System.Linq;
 // Color, Microsoft.Maui.Storage for Preferences, Microsoft.Maui.ApplicationModel for
 // AppInfo - see Microsoft.Maui.Controls.Globs.props), so nothing is added here. If a
 // future file needs them explicitly, write them out; do not re-add the Xamarin ones.
+// 2026-12-08 build fix (CS0103 x7): `AbsoluteLayoutFlags` changed namespaces between XF and
+// MAUI. Xamarin.Forms defined it in Xamarin.Forms, so the `using Xamarin.Forms;` removed in
+// Stage 2 used to cover it; MAUI 9 defines it in Microsoft.Maui.Layouts, which is NOT one of
+// the Globs.props implicit global usings (verified in the 9.0.111 Microsoft.Maui.dll
+// metadata: public enum, same members as the XF one). The seven SetLayoutFlags calls in the
+// Aurora chart code below need it — per the note above, written out explicitly.
+using Microsoft.Maui.Layouts;
 using Newtonsoft.Json;
 using System.Net.Http;
 using Newtonsoft.Json.Linq;
