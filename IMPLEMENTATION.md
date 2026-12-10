@@ -1167,9 +1167,101 @@ fetches prices — that is the on-device parity check H14 gated the conversions 
   Chart bar labels widened from `barWidth` to the whole slot (the bar is slot-centred) so the fourth digit is
   not clipped.
 
-Expected warning state after this commit: the new project keeps exactly one visible warning, the deliberate
-`NU1608` (`Xamarin.AndroidX.Work.Runtime` → `Lifecycle.Runtime` 2.8.7.3; see the build-outcome census above —
-pinning it risks a runtime `MissingMethodException`). The `Microsoft.CSharp` conflict and the two
-Xamarin.Forms-constraint `NU1608`s in the same log belong to the **legacy** projects and stay untouched
-(ground rule 6). `ListView`/`Application.MainPage` `CS0618`s arrive with Stage 5b as H11/H20 already predict.
+Expected warning state after this commit — **corrected 2026-12-10, see H24**: this paragraph
+originally claimed the new project would keep *exactly one* visible warning (the deliberate
+`NU1608`), which undercounted: it only counted the sites the Frame/AndExpand/decimal work
+touched. The actual build of `c0e2cf1` also emitted the four `Application.MainPage` CS0618s
+(which H20 already documented as warning at MAUI 9 — the original sentence contradicted H20),
+six compiled-binding hints, one CS4014, seven `Color.FromHex` CS0618s and two CA1416s. The
+`NU1608` (`Xamarin.AndroidX.Work.Runtime` → `Lifecycle.Runtime` 2.8.7.3) stays visible on
+purpose — pinning it risks a runtime `MissingMethodException`. The `Microsoft.CSharp` conflict
+and the legacy NU1608/CS4014 belong to the **legacy** projects and stay untouched (ground
+rule 6). H24 records the full census and the cleanup that removes every new-project warning
+except the NU1608. `ListView` CS0618s still arrive with Stage 5b as H11 predicts.
+
+### H24 The real warning census after `c0e2cf1`, and the cleanup that empties the new project (2026-12-10)
+
+The developer built the pushed `c0e2cf1` on the **second machine** — the `C:\Repos\SahkoSpot`
+checkout in the build log is that machine's, which is why `C:\Repos` does not exist on the
+agent's machine (H23's "the repo was moved" narrative was a copy to the other machine, not a
+move of this one). That build is the first *complete* warning list for the new project; it is
+censused here and cleaned up in the commit that follows this entry.
+
+| Warning (MAUI 9.0.111, `net9.0-android35.0`) | Count | Site(s) | Resolution |
+|---|---|---|---|
+| CS0618 `Application.MainPage` **set** | 1 | `App.xaml.cs` ctor | **fixed** — `CreateWindow` override (below) |
+| CS0618 `Application.MainPage` **get** | 3 | `MainPage.xaml.cs` the two `DisplayAlert` calls + the chart-width fallback (H20's three reads) | **fixed** — `this.DisplayAlert` ×2, `this.Width` |
+| "Binding could be compiled…" (XamlC) | 6 | the three bindings × the two `DataTemplate`s in `MainPage.xaml` | **fixed** — named `PriceRow` type + `x:DataType` |
+| CS4014 un-awaited call | 2 | `MainPage.xaml.cs` `FetchJsonDataAsync(forceRefresh: true);` **+ legacy** `Sähköhinta App\MainPage.xaml.cs` L280 (same pattern — the MAUI code was ported from it) | SahkoSpot **fixed** with a `_ =` discard; legacy **untouched** (rule 6) |
+| CS0618 `Color.FromHex(string)` | 7 | the chart colours in `MainPage.xaml.cs` | **fixed** — `Color.FromArgb(string)` |
+| CA1416 `Manifest.Permission.PostNotifications` | 2 | `MainActivity.cs` `CheckSelfPermission`/`RequestPermissions` calls | **fixed** — `OperatingSystem.IsAndroidVersionAtLeast` guard |
+| NU1608 Lifecycle | 1 | Work.Runtime → Lifecycle.Runtime 2.8.7.3 | **kept** (deliberate, H23) |
+| `Microsoft.CSharp` 2.0.5.0-vs-4.0.0.0 conflict | — | legacy projects | **untouched** (rule 6) |
+
+Facts verified before writing code (9.0.111 offline package metadata, `System.Reflection.Metadata`):
+
+- `Color.FromArgb(string)` exists with a **byte-identical signature** to `Color.FromHex(string)`
+  (`00 01 12 2C 0E` — static, one string param, returns `Color`): a drop-in rename, exactly
+  what the obsolete message prescribes ("Use FromArgb instead").
+- `IDispatcher.Dispatch` returns **void** (`Microsoft.Maui.Dispatching.IDispatcher` in
+  `Microsoft.Maui.dll`), so `Dispatcher.Dispatch(async () => …)` in the page ctor binds to
+  `Action` (async void) and is **not** a CS4014 site. The two CS4014s are the two
+  `FetchJsonDataAsync(forceRefresh: true);` statement calls, one per tree.
+- `Application.CreateWindow` is `Window CreateWindow(IActivationState)` (instance, one param):
+  the `App.xaml.cs` override matches. `IActivationState` is **`Microsoft.Maui`** — assembly
+  metadata of `Microsoft.Maui.dll` at 9.0.111; an earlier draft of this entry guessed
+  `Microsoft.Maui.Hosting`, which the metadata refutes, and the explicit
+  `using Microsoft.Maui.Hosting;` it motivated was dropped again before the commit. No using
+  is needed at all: `Microsoft.Maui` heads the 18-item global-usings list of
+  `Microsoft.Maui.Controls.Globs.props` (L191 above, re-verified against the 9.0.111 source),
+  and the set is demonstrably live in this project — the `c0e2cf1` build compiled
+  `Color`/`TabbedPage`/`Preferences` with no explicit usings. `Microsoft.Maui.Layouts` is not
+  in the list, which is exactly the CLAUDE.md gotcha behind the explicit import in
+  `MainPage.xaml.cs`.
+- The override is written **without** a `?` on `IActivationState`, although the base virtual
+  (`Application.cs` L531 at the `9.0.111` tag) and the `maui-mobile` template at **both**
+  9.0.111 and 10.0.130 annotate the parameter `IActivationState?`: this project compiles with
+  `<Nullable>disable</Nullable>` (csproj, Stage 1 decision), where annotations take no part in
+  signature matching — and writing `?` in source there would itself emit CS8632. Do not
+  "align with the template" by adding it back.
+- The CS4014 fix uses a `_ =` discard rather than making `reloadButton_Clicked`
+  `async void` + `await`: the discard preserves the legacy fire-and-forget semantics exactly
+  (an async-void handler would turn any unobserved `FetchJsonDataAsync` fault — caught inside
+  anyway — into a sync-context crash).
+- The boot path was verified against the 9.0.111 **sources** (blobless clone at tag `5531aa9`),
+  not just trusted from the obsolete message: Android runs `MauiAppCompatActivity.OnCreate` →
+  `CreatePlatformWindow` (`src/Core/src/Platform/Android/ApplicationExtensions.cs` L46) →
+  `IApplication.CreateWindow` → the explicit implementation (`Application.cs` L428) → the
+  virtual `CreateWindow(activationState)` (L448) → the `App.xaml.cs` override, whose window is
+  added to `Windows` (L455-456) before the activity binds it. Consequences: (a) the `MainPage`
+  getter (L95-98: `Windows[0].Page` whenever `Windows.Count > 0`) resolves to the very instance
+  the old setter produced — the premise of both the `App.xaml.cs` comment and the
+  `MainPage.xaml.cs` receiver swaps; (b) the `InvalidOperationException` at L450-451 ("Both
+  MainPage was set and CreateWindow was overridden") cannot fire because nothing sets `MainPage`
+  any more, `MauiProgram.cs` included; (c) H20's "changes window creation order" parity caveat
+  does not materialise at 9.0.111 — even the base virtual's fallback (L546-547) built
+  `new Window(_singleWindowMainPage)` from that same single `CreatePlatformWindow` call site,
+  so old and new create the window at the same point in the same order.
+
+The three `Application.MainPage` reads implement H20's own deferred step early (H20: "could
+become `this.DisplayAlert(…)` at MAUI 9 already … Not done now on purpose: parity first,
+warnings second"): parity was confirmed on the emulator the same day and the developer asked
+for the warnings gone. The receiver-identity argument is H20's, unchanged — the page *is*
+`Application.MainPage`, nothing reassigns it, and after the `CreateWindow` switch the getter
+still resolves to the same instance via `Windows[0].Page`. The width fallback's `?? 360`
+branch only fired when `MainPage` was null, impossible inside an instance method of the page,
+so the reachable behaviour is identical (the `chartWidth <= 0` guard below it still catches
+the un-laid-out `-1` case exactly as before). The `DisplayAlert` → `DisplayAlertAsync` rename
+still waits for Stage 5b — the new name does not exist at 9.0.111 (H20 table).
+
+The six binding warnings needed a named row type because `x:DataType` cannot reference an
+anonymous type: `PriceRow` (`SahkoSpot/PriceRow.cs`) keeps the old anonymous type's exact
+property names (`date`/`value`/`color`, lowercase like the sibling `Price` class), so the XAML
+bindings and the `dynamic` `DrawChart` path needed no changes at all. Compiled bindings are
+case-sensitive; the names match the `{Binding date}`/`{Binding value}`/`{Binding color}`
+usages verbatim.
+
+Expected state after the cleanup commit: **SahkoSpot emits exactly one warning — the
+deliberate NU1608.** The legacy projects keep their pre-existing noise (the `Microsoft.CSharp`
+conflict, its NU1608(s), one CS4014) until Stage 7 removes them.
 

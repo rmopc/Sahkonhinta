@@ -176,7 +176,7 @@ namespace Sahkonhinta_App
             var rowsToday = todayPrices.Select(x =>
             {
                 var displayValue = x.value / 10 * taxPercentage + spotProvision;
-                return new
+                return new PriceRow
                 {
                     date = TimeZoneInfo.ConvertTimeFromUtc(x.date, localTimeZone),
                     value = displayValue,
@@ -221,7 +221,7 @@ namespace Sahkonhinta_App
                 var rowsTomorrow = tomorrowPrices.Select(x =>
                 {
                     var displayValue = x.value / 10 * taxPercentage + spotProvision;
-                    return new
+                    return new PriceRow
                     {
                         date = TimeZoneInfo.ConvertTimeFromUtc(x.date, localTimeZone),
                         value = displayValue,
@@ -300,7 +300,12 @@ namespace Sahkonhinta_App
         {
             priceFieldNow.Text = "Päivitetään...";
             //priceFieldToday.Text = "";
-            FetchJsonDataAsync(forceRefresh: true);
+            // Deliberate fire-and-forget, kept exactly as the legacy build had it:
+            // the handler is a void event handler and cannot await, the UI already
+            // shows "Päivitetään...", and FetchJsonDataAsync catches its own
+            // exceptions. The discard is what tells the compiler (and CS4014) that
+            // dropping the Task is intentional.
+            _ = FetchJsonDataAsync(forceRefresh: true);
         }
 
         private Task Wait()
@@ -363,14 +368,14 @@ namespace Sahkonhinta_App
             if (!double.TryParse(((Entry)sender).Text, out parsedValue))
             {
                 ((Entry)sender).Text = "";
-                await Application.Current.MainPage.DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
+                await DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
             }
             else
             {
                 if (!Regex.IsMatch(((Entry)sender).Text, @"[0-9]+(\.[0-9]*)?$"))
                 {
                     ((Entry)sender).Text = "";
-                    await Application.Current.MainPage.DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
+                    await DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
                 }
                 else
                 {
@@ -421,10 +426,16 @@ namespace Sahkonhinta_App
             double priceRange = maxPrice - minPrice;
             if (priceRange == 0) priceRange = 1;
 
-            // Get actual container width, with a reasonable fallback
+            // Get actual container width, with a reasonable fallback. The old
+            // Application.Current.MainPage?.Width ?? 360 read the very same object
+            // (App.CreateWindow puts this page in the window and nothing reassigns
+            // it - IMPLEMENTATION.md H20); Application.Current.MainPage is
+            // [Obsolete] at MAUI 9 (CS0618), this.Width is not. The ?? 360 branch
+            // only fired when MainPage was null, which cannot happen inside an
+            // instance method of the page, so the reachable behaviour is identical.
             double chartWidth = chartContainer.Width > 0 && chartContainer.Width < 10000
                 ? chartContainer.Width
-                : (Application.Current.MainPage?.Width ?? 360) - 70; // Account for frame margins/padding
+                : this.Width - 70; // Account for frame margins/padding
 
             // Ensure we have a reasonable width
             if (chartWidth <= 0 || chartWidth > 10000)
@@ -454,10 +465,10 @@ namespace Sahkonhinta_App
             double chartStartX = axisLabelWidth;
 
             // Aurora dark theme (dark-only)
-            Color primaryTextColor = Color.FromHex("#E6EBFF");
-            Color secondaryTextColor = Color.FromHex("#8FA0C9");
-            Color axisTickColor = Color.FromHex("#9FB0D8");
-            Color axisLineColor = Color.FromHex("#949FD8");
+            Color primaryTextColor = Color.FromArgb("#E6EBFF");
+            Color secondaryTextColor = Color.FromArgb("#8FA0C9");
+            Color axisTickColor = Color.FromArgb("#9FB0D8");
+            Color axisLineColor = Color.FromArgb("#949FD8");
 
             // Tercile bounds drive the semantic bar colors (mint/amber/rose)
             var sortedChartValues = priceList.Select(p => (double)p.value).OrderBy(v => v).ToList();
@@ -670,10 +681,10 @@ namespace Sahkonhinta_App
         private Color GetPriceColor(double price, double lowBound, double midBound)
         {
             if (price <= lowBound)
-                return Color.FromHex("#34D399"); // Mint (cheapest tercile)
+                return Color.FromArgb("#34D399"); // Mint (cheapest tercile)
             if (price <= midBound)
-                return Color.FromHex("#FBBF24"); // Amber (middle tercile)
-            return Color.FromHex("#FB7185");     // Rose (most expensive tercile)
+                return Color.FromArgb("#FBBF24"); // Amber (middle tercile)
+            return Color.FromArgb("#FB7185");     // Rose (most expensive tercile)
         }
     }
 }
