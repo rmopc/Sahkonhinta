@@ -1209,8 +1209,9 @@ Facts verified before writing code (9.0.111 offline package metadata, `System.Re
   `FetchJsonDataAsync(forceRefresh: true);` statement calls, one per tree.
 - `Application.CreateWindow` is `Window CreateWindow(IActivationState)` (instance, one param):
   the `App.xaml.cs` override matches. `IActivationState` is **`Microsoft.Maui`** — assembly
-  metadata of `Microsoft.Maui.dll` at 9.0.111; an earlier draft of this entry guessed
-  `Microsoft.Maui.Hosting`, which the metadata refutes, and the explicit
+  metadata of `Microsoft.Maui.dll` at 9.0.111 (the source file agrees:
+  `src/Core/src/IActivationState.cs` declares `namespace Microsoft.Maui`); an earlier draft of
+  this entry guessed `Microsoft.Maui.Hosting`, which the metadata refutes, and the explicit
   `using Microsoft.Maui.Hosting;` it motivated was dropped again before the commit. No using
   is needed at all: `Microsoft.Maui` heads the 18-item global-usings list of
   `Microsoft.Maui.Controls.Globs.props` (L191 above, re-verified against the 9.0.111 source),
@@ -1241,7 +1242,13 @@ Facts verified before writing code (9.0.111 offline package metadata, `System.Re
   any more, `MauiProgram.cs` included; (c) H20's "changes window creation order" parity caveat
   does not materialise at 9.0.111 — even the base virtual's fallback (L546-547) built
   `new Window(_singleWindowMainPage)` from that same single `CreatePlatformWindow` call site,
-  so old and new create the window at the same point in the same order.
+  so old and new create the window at the same point in the same order; (d) the `IWindowCreator`
+  DI consult (L533-536) sits inside the base virtual's own body, which the override replaces, so
+  it never runs in this app with or without a registration — and 9.0.111 ships no default
+  registration (grep over `src/Core` + `src/Controls/src/Core`: only the interface definition,
+  the consult, and PublicAPI entries), so the old setter path — which did go through the base
+  virtual — behaved identically. Re-confirmed by reading `Application.cs` directly in the
+  9.0.111 clone (L428-459 explicit impl, L531-552 base virtual).
 
 The three `Application.MainPage` reads implement H20's own deferred step early (H20: "could
 become `this.DisplayAlert(…)` at MAUI 9 already … Not done now on purpose: parity first,
