@@ -1245,8 +1245,11 @@ Facts verified before writing code (9.0.111 offline package metadata, `System.Re
   so old and new create the window at the same point in the same order; (d) the `IWindowCreator`
   DI consult (L533-536) sits inside the base virtual's own body, which the override replaces, so
   it never runs in this app with or without a registration — and 9.0.111 ships no default
-  registration (grep over `src/Core` + `src/Controls/src/Core`: only the interface definition,
-  the consult, and PublicAPI entries), so the old setter path — which did go through the base
+  registration (the scoped grep over `src/Core` + `src/Controls/src/Core` found only the
+  interface definition, the consult itself and PublicAPI entries; a whole-repo
+  registration-pattern grep over `*.cs` at the tag adds only two unit-test mocks of the service
+  container in `ApplicationTests.cs` L210/L229 — nothing in production code registers it), so
+  the old setter path — which did go through the base
   virtual — behaved identically. Re-confirmed by reading `Application.cs` directly in the
   9.0.111 clone (L428-459 explicit impl, L531-552 base virtual).
 
