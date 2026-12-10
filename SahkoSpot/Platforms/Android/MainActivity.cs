@@ -105,7 +105,14 @@ namespace Sahkonhinta_App.Droid
             // guard is written in the form the analyzer can follow. Identical
             // semantics: Tiramisu is API 33, POST_NOTIFICATIONS only exists from 33
             // on, and below that the request is skipped exactly as before.
-            if (!OperatingSystem.IsAndroidVersionAtLeast(BuildVersionCodes.Tiramisu))
+            // The level is the int literal 33, NOT BuildVersionCodes.Tiramisu: the
+            // .NET 9 guard takes an int and an enum constant does not convert
+            // implicitly (CS1503 in the fb2196e build). The literal is the form the
+            // CA1416 docs and the MAUI sources themselves use
+            // (IsAndroidVersionAtLeast(24)/(29)), so analyzer recognition is not in
+            // doubt - a (int) cast would compile but its constant-folding by the
+            // analyzer is unverified (IMPLEMENTATION.md H24 addendum).
+            if (!OperatingSystem.IsAndroidVersionAtLeast(33)) // BuildVersionCodes.Tiramisu
                 return;
 
             if (CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Permission.Granted)

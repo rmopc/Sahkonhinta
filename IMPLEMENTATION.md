@@ -1194,7 +1194,7 @@ censused here and cleaned up in the commit that follows this entry.
 | "Binding could be compiled…" (XamlC) | 6 | the three bindings × the two `DataTemplate`s in `MainPage.xaml` | **fixed** — named `PriceRow` type + `x:DataType` |
 | CS4014 un-awaited call | 2 | `MainPage.xaml.cs` `FetchJsonDataAsync(forceRefresh: true);` **+ legacy** `Sähköhinta App\MainPage.xaml.cs` L280 (same pattern — the MAUI code was ported from it) | SahkoSpot **fixed** with a `_ =` discard; legacy **untouched** (rule 6) |
 | CS0618 `Color.FromHex(string)` | 7 | the chart colours in `MainPage.xaml.cs` | **fixed** — `Color.FromArgb(string)` |
-| CA1416 `Manifest.Permission.PostNotifications` | 2 | `MainActivity.cs` `CheckSelfPermission`/`RequestPermissions` calls | **fixed** — `OperatingSystem.IsAndroidVersionAtLeast` guard |
+| CA1416 `Manifest.Permission.PostNotifications` | 2 | `MainActivity.cs` `CheckSelfPermission`/`RequestPermissions` calls | **fixed** — `OperatingSystem.IsAndroidVersionAtLeast(33)` guard (the first attempt passed the enum and hit CS1503 — see the addendum below) |
 | NU1608 Lifecycle | 1 | Work.Runtime → Lifecycle.Runtime 2.8.7.3 | **kept** (deliberate, H23) |
 | `Microsoft.CSharp` 2.0.5.0-vs-4.0.0.0 conflict | — | legacy projects | **untouched** (rule 6) |
 
@@ -1264,4 +1264,48 @@ usages verbatim.
 Expected state after the cleanup commit: **SahkoSpot emits exactly one warning — the
 deliberate NU1608.** The legacy projects keep their pre-existing noise (the `Microsoft.CSharp`
 conflict, its NU1608(s), one CS4014) until Stage 7 removes them.
+
+**H24 addendum (2026-12-10, second round) — the `fb2196e` build.** The report is consistent
+with one whole-solution build **on this machine**: the `Microsoft.CSharp` conflict text names
+`C:\Users\ronie\Documents\Repos\Sähköspot\...`, the iOS-side conflict shows all four solution
+projects were built, and the CS1503 below can only come from SahkoSpot (the legacy tree has no
+`IsAndroidVersionAtLeast` anywhere), so its C# compile ran here too (the `c0e2cf1` census
+above was the *second* machine's). Outcome: every fix except the CA1416 guard compiled clean
+— the report contains none of the CS0618s, binding hints or the SahkoSpot CS4014 — and the
+guard introduced **one new error of mine**: it was written
+`OperatingSystem.IsAndroidVersionAtLeast(BuildVersionCodes.Tiramisu)`, but the .NET 9 guard's
+parameter is `int` and an enum constant does not convert implicitly (CS1503 "cannot convert
+from 'Android.OS.BuildVersionCodes' to 'int'"). Fixed with the int literal `33` — the form the
+CA1416 docs and the MAUI sources themselves use (`IsAndroidVersionAtLeast(24)`/`(29)`), so
+analyzer recognition is not in doubt. A `(int)BuildVersionCodes.Tiramisu` cast would compile
+too, but whether the analyzer constant-folds a conversion argument was **not** verified, and
+an unverified guard form is exactly how the first attempt went wrong; the no-CA1416 absence in
+the `fb2196e` report proves nothing while the guard call itself fails to compile.
+
+Everything else in the report is the expected remainder, each item attributed:
+
+- **SahkoSpot NU1608 (Lifecycle)** — the deliberate one, mechanism now pinned down:
+  `Xamarin.AndroidX.Work.Runtime 2.9.0`'s own nuspec depends on `Lifecycle.Service 2.6.2.3`
+  (constraint `Runtime [2.6.2.3, 2.6.3)`) while its sibling dependencies pull
+  `Lifecycle.Runtime 2.8.7.3` — a package-internal inconsistency (SahkoSpot
+  `obj/project.assets.json`, `Work.Runtime/2.9.0` block). The legacy tree escapes this NU1608
+  only because its *direct* `Lifecycle.Runtime 2.6.2.3` pin satisfies the constraint. Still
+  kept visible on purpose (pinning 2.8.7.3 down risks a runtime `MissingMethodException`);
+  `<NoWarn>NU1608</NoWarn>` remains a one-line option if the developer ever wants the build
+  fully silent.
+- **CS4014 ×1** — the legacy twin at `Sähköhinta App\MainPage.xaml.cs` L280; a
+  statement-level `…Async(` grep over SahkoSpot comes back empty, so the `_ =` fix there
+  holds. Rule 6, Stage 7.
+- **`Microsoft.CSharp` conflicts ×2** — legacy: the shared netstandard2.0 output (4.0.0.0)
+  vs the MonoAndroid v1.0 and **Xamarin.iOS v1.0** reference assemblies (2.0.5.0, "chosen
+  because it was primary"). The iOS-side conflict appears because the solution
+  (`Sähköhinta App.sln`) carries all four projects; iOS is out of scope. Rule 6.
+- **Xamarin.Forms NU1608 ×2** — legacy Android csproj's *own* direct pins against
+  Xamarin.Forms 5.0.0.2515's bounds: `Xamarin.AndroidX.Core 1.12.0.3` (XF wants
+  `>= 1.6.0.1 && <= 1.7.0.2`) and `Lifecycle.LiveData 2.6.2.3` (XF wants `< 2.4.0`). These
+  are the rule-6 AndroidX pins; untouched until Stage 7.
+
+Machine note for future rounds: SahkoSpot's C# compile runs fine **here** (the CS1503 above
+was produced on this machine), but APK packaging still dies at aapt2 with APT2264/2265 on the
+`ä` in the workspace path (H23) — the installable APK still has to come from the ASCII clone.
 
