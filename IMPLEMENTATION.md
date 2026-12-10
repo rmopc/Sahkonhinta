@@ -1132,3 +1132,44 @@ applies all 8 edits with 12/12 assertions passing (the `SafeAreaEdges` patterns 
 Title=…>` prefix, which the pins do not touch), and the encoding table still shows CRLF-without-BOM for the XAML.
 The script's own log label for the ASETUKSET page was corrected from L332 to L335.
 
+### H23 On-device parity confirmed, `Frame`→`Border` done, decimal policy set (2026-12-10)
+
+The first build to reach Android packaging did so after the repo was moved out of the non-ASCII outer folder
+(`C:\Users\ronie\Documents\Repos\Sähköspot` → `C:\Repos\SahkoSpot`): `aapt2` cannot resolve a non-ASCII `-A`
+assets path (APT2264 here, APT2265 on newer SDKs; dotnet/android#6925, closed 2026-12-07 as not planned — the
+underlying bug is parked at Google's tracker and is **not** fixed by any SDK on this machine). The inner
+`SahkoSpot` folder was ASCII on purpose for exactly this class of failure; the outer folder was the last
+non-ASCII component. **Any future clone must live on an ASCII path, outer folder included.**
+
+With packaging working, the developer ran the MAUI build on a pixel_7 emulator and confirmed the app renders and
+fetches prices — that is the on-device parity check H14 gated the conversions on, so this commit does them:
+
+- **All 11 `Frame` sites → `Border`**, XAML-only per the H14 mapping (the three code-behind-touched members —
+  `chartFrame.IsVisible`, the two `priceListView*` — exist on `Border` unchanged). `BorderColor` → `Stroke`
+  (new `CardBorderBrush` resource for the `{StaticResource CardBorderColor}` uses; inline `SolidColorBrush` for
+  the literals), `CornerRadius` → `StrokeShape`/`RoundRectangle` (new `xmlns:shapes`), `HasShadow="False"`
+  dropped — every `Frame` here already had it `False` and `Border` carries no default shadow, so nothing
+  renders differently. `BackgroundColor`/`Padding`/`Margin`/`x:Name`/`IsVisible` are inherited from
+  `VisualElement`/`View` and stay verbatim (metadata-verified at 9.0.111: `BackgroundColor` and `Background`
+  are `VisualElement` properties; `BorderColor`/`CornerRadius`/`HasShadow` are `Frame`-only). `CardStyle` is
+  retargeted `TargetType="Border"` with its `Stroke`/`StrokeShape` setters; a `Style` with the wrong `TargetType`
+  is a runtime exception, so that retarget is part of the conversion, not an extra.
+- **The 2 `ListView`s stay.** They carry no obsolete attribute at 9.0.111 and only gain one at 10.0.130 (H14);
+  the `CollectionView` conversion still waits for Stage 5b+.
+- **Deprecated StackLayout expansion options removed (4 × CS0618):** `FillAndExpand` → `Fill` on the chart
+  `AbsoluteLayout` and both `ListView`s, `EndAndExpand` dropped from the ASETUKSET footer `StackLayout`. All
+  four sit inside a vertical `StackLayout` inside a `ScrollView`, where the `Expand` part is a no-op (the
+  scroll view hands them their natural height), so `Fill`/nothing is the same rendering without the warning.
+- **Decimal policy:** every price now renders exactly two decimals — `:F2` on the hero and the six card
+  labels, `0.00` in the list-row `StringFormat` and in both chart label kinds (bar labels and y-axis ticks),
+  and the widget/notification were already `F2`. The tax percent renders one decimal (`:F1` on `taxLabel`,
+  matching the existing "25,5%" preset button); the spot-provision it mentions is a price and takes `F2`.
+  Chart bar labels widened from `barWidth` to the whole slot (the bar is slot-centred) so the fourth digit is
+  not clipped.
+
+Expected warning state after this commit: the new project keeps exactly one visible warning, the deliberate
+`NU1608` (`Xamarin.AndroidX.Work.Runtime` → `Lifecycle.Runtime` 2.8.7.3; see the build-outcome census above —
+pinning it risks a runtime `MissingMethodException`). The `Microsoft.CSharp` conflict and the two
+Xamarin.Forms-constraint `NU1608`s in the same log belong to the **legacy** projects and stay untouched
+(ground rule 6). `ListView`/`Application.MainPage` `CS0618`s arrive with Stage 5b as H11/H20 already predict.
+

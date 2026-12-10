@@ -133,9 +133,11 @@ namespace Sahkonhinta_App
             var dailyMin = todayPrices.Min(x => x.value);
             var dailyAvg = todayPrices.Average(x => x.value);
 
-            highPrice.Text = $"{(dailyMax / 10 * taxPercentage + spotProvision):F} c/kWh";
-            lowPrice.Text = $"{(dailyMin / 10 * taxPercentage + spotProvision):F} c/kWh";
-            avgPrice.Text = $"{(dailyAvg / 10 * taxPercentage + spotProvision):F} c/kWh";
+            // Price display policy (2026-12-10): every price shows exactly two
+            // decimals (F2, culture's decimal separator); tax percent one decimal.
+            highPrice.Text = $"{(dailyMax / 10 * taxPercentage + spotProvision):F2} c/kWh";
+            lowPrice.Text = $"{(dailyMin / 10 * taxPercentage + spotProvision):F2} c/kWh";
+            avgPrice.Text = $"{(dailyAvg / 10 * taxPercentage + spotProvision):F2} c/kWh";
 
             // Find current price
             Services.Price currentPrice = null;
@@ -156,7 +158,7 @@ namespace Sahkonhinta_App
 
             if (currentPrice != null)
             {
-                priceFieldNow.Text = $"{(currentPrice.value / 10 * taxPercentage + spotProvision):F} c/kWh";
+                priceFieldNow.Text = $"{(currentPrice.value / 10 * taxPercentage + spotProvision):F2} c/kWh";
             }
             else
             {
@@ -204,9 +206,9 @@ namespace Sahkonhinta_App
                 var dailyMinTomorrow = tomorrowPrices.Min(x => x.value);
                 var dailyAvgTomorrow = tomorrowPrices.Average(x => x.value);
 
-                highPriceTomorrow.Text = $"{(dailyMaxTomorrow / 10 * taxPercentage + spotProvision):F} c/kWh";
-                lowPriceTomorrow.Text = $"{(dailyMinTomorrow / 10 * taxPercentage + spotProvision):F} c/kWh";
-                avgPriceTomorrow.Text = $"{(dailyAvgTomorrow / 10 * taxPercentage + spotProvision):F} c/kWh";
+                highPriceTomorrow.Text = $"{(dailyMaxTomorrow / 10 * taxPercentage + spotProvision):F2} c/kWh";
+                lowPriceTomorrow.Text = $"{(dailyMinTomorrow / 10 * taxPercentage + spotProvision):F2} c/kWh";
+                avgPriceTomorrow.Text = $"{(dailyAvgTomorrow / 10 * taxPercentage + spotProvision):F2} c/kWh";
 
                 // Tercile bounds for tomorrow's displayed prices
                 var displayedTomorrow = tomorrowPrices
@@ -308,13 +310,15 @@ namespace Sahkonhinta_App
 
         private void UpdateTaxLabel()
         {
+            // Tax percent: one decimal (matches the "25,5%" preset button);
+            // the spot-provision it may mention is a price: two decimals.
             if (spotProvision != 0)
             {
-                taxLabel.Text = "Kaikki hinnat alv " + (taxPercentage - 1) * 100 + "%, sis. spot-provision " + spotProvision + " c/kWh";
+                taxLabel.Text = $"Kaikki hinnat alv {((taxPercentage - 1) * 100):F1}%, sis. spot-provision {spotProvision:F2} c/kWh";
             }
             else
             {
-                taxLabel.Text = "Kaikki hinnat alv " + (taxPercentage - 1) * 100 + "%";
+                taxLabel.Text = $"Kaikki hinnat alv {((taxPercentage - 1) * 100):F1}%";
             }
         }
 
@@ -533,17 +537,19 @@ namespace Sahkonhinta_App
                     double priceFont = slotWidth >= 16 ? 9 : 8;
                     var priceLabel = new Label
                     {
-                        Text = $"{price:0.0}",
+                        Text = $"{price:0.00}",
                         FontSize = priceFont,
                         HorizontalTextAlignment = TextAlignment.Center,
                         TextColor = primaryTextColor,
                         FontAttributes = FontAttributes.Bold
                     };
 
+                    // Two-decimal labels are wider than the bar; centre them over the
+                    // whole slot (the bar is slot-centred) so the extra digit is not clipped.
                     AbsoluteLayout.SetLayoutBounds(priceLabel, new Rect(
-                        slotOffset,
+                        chartStartX + i * slotWidth,
                         topPadding + drawableHeight - barHeight - 14,
-                        barWidth,
+                        slotWidth,
                         12));
                     AbsoluteLayout.SetLayoutFlags(priceLabel, AbsoluteLayoutFlags.None);
                     chartContainer.Children.Add(priceLabel);
@@ -622,7 +628,7 @@ namespace Sahkonhinta_App
             {
                 var label = new Label
                 {
-                    Text = $"{value:0.0}",
+                    Text = $"{value:0.00}",
                     FontSize = 9,
                     TextColor = axisTickColor,
                     HorizontalTextAlignment = TextAlignment.End,
