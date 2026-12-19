@@ -1325,3 +1325,20 @@ was produced on this machine), but APK packaging still dies at aapt2 with APT226
 
 **Superseded 2026-12-19** (kept as written, for the record): the `NU1608` above was fixed by the `Lifecycle.Service` 2.8.7.3 pin (build-outcome census, 2026-12-19 bullet, item (e)), the `Application.MainPage` `CS0618`s were fixed the same day (item (a)), and the four legacy lines — the `Microsoft.CSharp` `MSB3277` and the two Xamarin.Forms-constraint `NU1608`s included — were fixed under the user-approved exception (item (f)). A full-solution build now expects **zero warnings**; only the `ListView` `CS0618`s remain, as Stage 5b arrivals.
 
+### H25 The two-machine merge `db98a95`, and the resolution of its four marker files (2026-12-19)
+
+The 2026-12-19 warning cleanup ran twice in parallel: this checkout's line (`dfb6f2d`…`3272581`, recorded in the census bullet above) and the second machine's line (`fb2196e`…`8d7c980`, recorded in H24). Both branched from `c0e2cf1` and both reached `origin/maui-migration`; the merge `db98a95` ("resolved conflicts") committed the four `.cs` files **with their conflict markers still inside** — the twelve CS8300 "Merge conflict marker encountered" errors (three per file: `App.xaml.cs`, `MainPage.xaml.cs`, `Platforms\Android\MainActivity.cs`, `PriceRow.cs`) that the next build reported.
+
+Resolution (this commit): markers removed by keeping **this checkout's implementation** in all four files. Reasons: (a) the merge had already auto-resolved the surrounding lines to it — the `reloadButton_Clicked` signature is `async void` (only this line changed that line, so git took it), and H24's `_ =` discard body under that signature would contradict its own comment ("the handler … cannot await"); (b) it is the form this machine's zero-warning build verified; (c) the census items (a)-(e) above describe it. The two implementations are semantically identical at every site:
+
+| Site | Kept (this checkout) | Dropped (H24's line) | Behaviour |
+|---|---|---|---|
+| `App.xaml.cs` | expression-bodied `CreateWindow => new Window(new MainPage())` | block-bodied `{ return …; }` | identical — same wiring H24's boot-path verification covers |
+| `MainPage.xaml.cs` reload | `async void` + `await FetchJsonDataAsync(…)` | `void` + `_ = FetchJsonDataAsync(…)` | identical in practice — `FetchJsonDataAsync` catches everything, so neither form leaks a fault to the sync context (H24's own argument concedes this); the awaited form matches the merged `async void` signature |
+| `MainActivity.cs` CA1416 | `if (OperatingSystem.IsAndroidVersionAtLeast(33)) { …request… }` | `if (!…AtLeast(33)) return;` then request | identical — both gate the same two calls on API 33+ with the int literal 33 (the form H24's addendum settled on after CS1503) |
+| `PriceRow.cs` | compact comment | longer comment, blank lines between properties | identical type: `date`/`value`/`color`, same names, same case |
+
+The only non-marker residue the merge brought into these files: H24's line's extended chart-width fallback comment in `MainPage.xaml.cs` (auto-merged, comment-only; the code line under it is this line's `this.Width - 70`) — kept as-is, it documents the receiver swap more fully than the one-liner it extends. After the resolution, `App.xaml.cs`, `MainActivity.cs` and `PriceRow.cs` are byte-identical to `3272581`, and `MainPage.xaml.cs` differs from it only by that comment.
+
+Two H24 statements no longer describe the merged tree and are superseded by this line's later commits: "SahkoSpot emits exactly one warning — the deliberate NU1608" and the addendum's NU1608 "still kept visible on purpose" — the `Lifecycle.Service` 2.8.7.3 pin (census item (e)) removed that NU1608, and the legacy lines were cleared under the user-approved exception (item (f)). The merged tree therefore builds with **zero warnings**; H24's census table, verification evidence and the CS1503 addendum all remain accurate as the record of the second machine's round.
+
