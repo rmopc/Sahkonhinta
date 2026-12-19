@@ -454,10 +454,10 @@ namespace Sahkonhinta_App
             double chartStartX = axisLabelWidth;
 
             // Aurora dark theme (dark-only)
-            Color primaryTextColor = Color.FromHex("#E6EBFF");
-            Color secondaryTextColor = Color.FromHex("#8FA0C9");
-            Color axisTickColor = Color.FromHex("#9FB0D8");
-            Color axisLineColor = Color.FromHex("#949FD8");
+            Color primaryTextColor = Color.FromArgb("#E6EBFF");
+            Color secondaryTextColor = Color.FromArgb("#8FA0C9");
+            Color axisTickColor = Color.FromArgb("#9FB0D8");
+            Color axisLineColor = Color.FromArgb("#949FD8");
 
             // Tercile bounds drive the semantic bar colors (mint/amber/rose)
             var sortedChartValues = priceList.Select(p => (double)p.value).OrderBy(v => v).ToList();
@@ -670,10 +670,10 @@ namespace Sahkonhinta_App
         private Color GetPriceColor(double price, double lowBound, double midBound)
         {
             if (price <= lowBound)
-                return Color.FromHex("#34D399"); // Mint (cheapest tercile)
+                return Color.FromArgb("#34D399"); // Mint (cheapest tercile)
             if (price <= midBound)
-                return Color.FromHex("#FBBF24"); // Amber (middle tercile)
-            return Color.FromHex("#FB7185");     // Rose (most expensive tercile)
+                return Color.FromArgb("#FBBF24"); // Amber (middle tercile)
+            return Color.FromArgb("#FB7185");     // Rose (most expensive tercile)
         }
     }
 }
