@@ -300,11 +300,20 @@ namespace Sahkonhinta_App
         {
             priceFieldNow.Text = "Päivitetään...";
             //priceFieldToday.Text = "";
+<<<<<<< HEAD
             // Awaited, not fire-and-forget: the un-awaited call tripped CS4014.
             // Safe as `async void` because this is a Button.Clicked handler
             // (XamlC binds void handlers) and FetchJsonDataAsync has its own
             // try/catch, so no exception can escape to the sync context.
             await FetchJsonDataAsync(forceRefresh: true);
+=======
+            // Deliberate fire-and-forget, kept exactly as the legacy build had it:
+            // the handler is a void event handler and cannot await, the UI already
+            // shows "Päivitetään...", and FetchJsonDataAsync catches its own
+            // exceptions. The discard is what tells the compiler (and CS4014) that
+            // dropping the Task is intentional.
+            _ = FetchJsonDataAsync(forceRefresh: true);
+>>>>>>> 8d7c980ab5439eda03c88779f43dd9d93ac02a51
         }
 
         private Task Wait()
@@ -425,7 +434,13 @@ namespace Sahkonhinta_App
             double priceRange = maxPrice - minPrice;
             if (priceRange == 0) priceRange = 1;
 
-            // Get actual container width, with a reasonable fallback
+            // Get actual container width, with a reasonable fallback. The old
+            // Application.Current.MainPage?.Width ?? 360 read the very same object
+            // (App.CreateWindow puts this page in the window and nothing reassigns
+            // it - IMPLEMENTATION.md H20); Application.Current.MainPage is
+            // [Obsolete] at MAUI 9 (CS0618), this.Width is not. The ?? 360 branch
+            // only fired when MainPage was null, which cannot happen inside an
+            // instance method of the page, so the reachable behaviour is identical.
             double chartWidth = chartContainer.Width > 0 && chartContainer.Width < 10000
                 ? chartContainer.Width
                 : this.Width - 70; // Account for frame margins/padding
