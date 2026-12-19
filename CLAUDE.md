@@ -39,6 +39,13 @@ Migration runs on branch `maui-migration`. `master` keeps the last working Xamar
 6. Never "fix" the old project files as a side effect — `packages.config`, the `Xamarin.Forms` and `Xamarin.Essentials` 1.7.0 pins and the AndroidX pins in `Sahkonhinta App.Android.csproj` must not be bumped or removed.
 7. Google Play console work (target-API compliance, rollouts) is **out of scope**; only make the build capable of it.
 
+**2026-12-19 exception (user-approved, scoped):** for the four legacy-tree warning lines — the shared-project
+`CS4014`, `MSB3277` and the two `NU1608`s — the user explicitly allowed minimal legacy edits: a source fix in
+legacy `MainPage.xaml.cs` (`async void` + `await`) and a suppression `PropertyGroup` (`NoWarn` +
+`MSBuildWarningsAsMessages`) in `Sahkonhinta App.Android.csproj`. Rules 5-6 otherwise still hold: no package
+pin was bumped, removed or added, and the legacy tree stays buildable. Full record: IMPLEMENTATION.md
+build-outcome census, 2026-12-19 bullet, item (f).
+
 ## IDs and data that must never change
 
 These are what keep settings, the placed home-screen widget and the update path intact.
