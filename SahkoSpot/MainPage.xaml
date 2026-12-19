@@ -4,6 +4,7 @@
              x:Class="Sahkonhinta_App.MainPage"
              xmlns:android="clr-namespace:Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific;assembly=Microsoft.Maui.Controls"
              xmlns:shapes="clr-namespace:Microsoft.Maui.Controls.Shapes;assembly=Microsoft.Maui.Controls"
+             xmlns:local="clr-namespace:Sahkonhinta_App"
              android:TabbedPage.ToolbarPlacement="Bottom"
              BarBackgroundColor="#0A0E1A" BarTextColor="#E6EBFF"
              SelectedTabColor="#38BDF8"
@@ -301,7 +302,7 @@
                         <!-- Today's prices -->
                         <ListView x:Name="priceListView" SeparatorVisibility="None" HasUnevenRows="True" VerticalOptions="Fill" BackgroundColor="Transparent">
                             <ListView.ItemTemplate>
-                                <DataTemplate>
+                                <DataTemplate x:DataType="local:PriceRow">
                                     <ViewCell>
                                         <Border Margin="0,3" Padding="15,10" BackgroundColor="#131A30">
                                             <Border.Stroke>
@@ -329,7 +330,7 @@
                         <!-- Tomorrow's prices -->
                         <ListView x:Name="priceListViewTomorrow" SeparatorVisibility="None" HasUnevenRows="True" VerticalOptions="Fill" IsVisible="false" BackgroundColor="Transparent">
                             <ListView.ItemTemplate>
-                                <DataTemplate>
+                                <DataTemplate x:DataType="local:PriceRow">
                                     <ViewCell>
                                         <Border Margin="0,3" Padding="15,10" BackgroundColor="#131A30">
                                             <Border.Stroke>

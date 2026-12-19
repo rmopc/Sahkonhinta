@@ -176,7 +176,7 @@ namespace Sahkonhinta_App
             var rowsToday = todayPrices.Select(x =>
             {
                 var displayValue = x.value / 10 * taxPercentage + spotProvision;
-                return new
+                return new PriceRow
                 {
                     date = TimeZoneInfo.ConvertTimeFromUtc(x.date, localTimeZone),
                     value = displayValue,
@@ -221,7 +221,7 @@ namespace Sahkonhinta_App
                 var rowsTomorrow = tomorrowPrices.Select(x =>
                 {
                     var displayValue = x.value / 10 * taxPercentage + spotProvision;
-                    return new
+                    return new PriceRow
                     {
                         date = TimeZoneInfo.ConvertTimeFromUtc(x.date, localTimeZone),
                         value = displayValue,
@@ -296,11 +296,15 @@ namespace Sahkonhinta_App
             }
         }
 
-        private void reloadButton_Clicked(object sender, EventArgs e)
+        private async void reloadButton_Clicked(object sender, EventArgs e)
         {
             priceFieldNow.Text = "Päivitetään...";
             //priceFieldToday.Text = "";
-            FetchJsonDataAsync(forceRefresh: true);
+            // Awaited, not fire-and-forget: the un-awaited call tripped CS4014.
+            // Safe as `async void` because this is a Button.Clicked handler
+            // (XamlC binds void handlers) and FetchJsonDataAsync has its own
+            // try/catch, so no exception can escape to the sync context.
+            await FetchJsonDataAsync(forceRefresh: true);
         }
 
         private Task Wait()
@@ -363,14 +367,14 @@ namespace Sahkonhinta_App
             if (!double.TryParse(((Entry)sender).Text, out parsedValue))
             {
                 ((Entry)sender).Text = "";
-                await Application.Current.MainPage.DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
+                await DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
             }
             else
             {
                 if (!Regex.IsMatch(((Entry)sender).Text, @"[0-9]+(\.[0-9]*)?$"))
                 {
                     ((Entry)sender).Text = "";
-                    await Application.Current.MainPage.DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
+                    await DisplayAlert("Virhe", "Anna numeroarvot kahden desimaalin tarkkuudella", "OK");
                 }
                 else
                 {
@@ -424,7 +428,7 @@ namespace Sahkonhinta_App
             // Get actual container width, with a reasonable fallback
             double chartWidth = chartContainer.Width > 0 && chartContainer.Width < 10000
                 ? chartContainer.Width
-                : (Application.Current.MainPage?.Width ?? 360) - 70; // Account for frame margins/padding
+                : this.Width - 70; // Account for frame margins/padding
 
             // Ensure we have a reasonable width
             if (chartWidth <= 0 || chartWidth > 10000)

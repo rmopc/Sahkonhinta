@@ -99,12 +99,17 @@ namespace Sahkonhinta_App.Droid
             // Task-based flow for the same one permission. Stage 1's diagnostic page already read
             // the grant through Permissions.CheckStatusAsync<Permissions.PostNotifications>(), so
             // the OS-side state is known to agree with this flow.
-            if (Build.VERSION.SdkInt < BuildVersionCodes.Tiramisu)
-                return;
-
-            if (CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Permission.Granted)
+            // CA1416 (build 2026-12-19): the analyzer only recognizes OperatingSystem /
+            // RuntimeInformation version guards, not Build.VERSION.SdkInt comparisons, so the
+            // legacy early-return form ("below Tiramisu = API 33, return") was flagged as a
+            // call site reachable on minSdk 31. Rewritten as the OperatingSystem gate the
+            // analyzer understands - same condition, same behavior, API 33+ only as before.
+            if (OperatingSystem.IsAndroidVersionAtLeast(33))
             {
-                RequestPermissions(new[] { Android.Manifest.Permission.PostNotifications }, NotificationPermissionRequestCode);
+                if (CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Permission.Granted)
+                {
+                    RequestPermissions(new[] { Android.Manifest.Permission.PostNotifications }, NotificationPermissionRequestCode);
+                }
             }
         }
     }

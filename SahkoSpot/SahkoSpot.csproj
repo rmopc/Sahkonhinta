@@ -117,10 +117,29 @@
 		<!-- Same version the legacy shared project used (F11: Microsoft.CSharp is deliberately
 		     not carried, it was a netstandard2.0-only shim). -->
 		<PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
-		<!-- Needed by the widget's WorkManager scheduler (Stage 3). F10: this is the only
-		     AndroidX package that gets a pin; the legacy AndroidX.Core/Lifecycle pins stay
-		     behind, MAUI's own AndroidX graph is authoritative. -->
+		<!-- Needed by the widget's WorkManager scheduler (Stage 3). F10: the legacy
+		     AndroidX.Core/Lifecycle pins stay behind; MAUI's own AndroidX graph is
+		     authoritative. -->
 		<PackageReference Include="Xamarin.AndroidX.Work.Runtime" Version="2.9.0" />
+		<!-- NU1608 fix (warning cleanup, 2026-12-19). Work.Runtime 2.9.0 declares
+		     Lifecycle.Service at its minimum 2.6.2.3, and that old binding's nuspec
+		     pins Lifecycle.Runtime to [2.6.2.3, 2.6.3) — but MAUI 9's own graph
+		     already resolves the whole lifecycle train (Runtime, LiveData, Process,
+		     ViewModel, Common) to 2.8.7.3, so the old Service binding is the only
+		     laggard and the only NU1608 source (verified in obj/project.assets.json
+		     and the cached nuspecs). 2.8.7.3 is the alignment-bump release
+		     (xamarin/AndroidX tag 20250425-alignment-bumps-20250430): it requires
+		     Runtime [2.8.7.3, 2.8.8) — exactly what the graph already has — and
+		     Kotlin.StdLib 2.0.21.3, also already resolved. Work.Runtime's Service
+		     floor is open (>= 2.6.2.3), so nothing else moves and the WorkManager
+		     Java library stays at 2.9.0. Do NOT "fix" NU1608 by pinning Runtime
+		     down: that would downgrade the whole train.
+		     Stage 5b lockstep: Work.Runtime 2.12.0's nuspec floor for
+		     Lifecycle.Service is 2.11.0.1 (verified 2026-12-19), so
+		     stage-5b-bump.ps1 moves this pin in the same run it bumps
+		     Work.Runtime — leaving 2.8.7.3 past the bump would be a downgrade
+		     (NU1605). -->
+		<PackageReference Include="Xamarin.AndroidX.Lifecycle.Service" Version="2.8.7.3" />
 	</ItemGroup>
 
 </Project>

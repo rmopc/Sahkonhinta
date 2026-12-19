@@ -51,13 +51,15 @@ $checks = @(
     @{ n = 'csproj comment says "was MAUI 9"'; v = Cnt $pc 'band was MAUI 9 / API 35 through Stage 5'; e = 1 },
     @{ n = 'csproj comment "Stage 5b bumped it"'; v = Cnt $pc 'Stage 5b bumped it to net10.0-android36.0'; e = 1 },
     @{ n = 'csproj Work 2.12.0';      v = Cnt $pc '<PackageReference Include="Xamarin.AndroidX.Work.Runtime" Version="2.12.0" />'; e = 1 },
-    @{ n = 'csproj F10 comment intact'; v = Cnt $pc 'the only'; e = 1 },
+    @{ n = 'csproj F10 comment intact'; v = Cnt $pc 'F10: the legacy'; e = 1 },
     @{ n = 'xaml SafeAreaEdges';      v = Cnt $px 'SafeAreaEdges="Container"'; e = 2 },
     @{ n = 'xaml HINNAT line';        v = Cnt $px '<ContentPage Title="HINNAT" SafeAreaEdges="Container" BackgroundColor='; e = 1 },
     @{ n = 'xaml ASETUKSET line';     v = Cnt $px '<ContentPage Title="ASETUKSET" SafeAreaEdges="Container" BackgroundColor='; e = 1 },
     @{ n = 'cs DisplayAlertAsync';    v = Cnt $pp 'DisplayAlertAsync('; e = 4 },
     @{ n = 'cs old DisplayAlert gone'; v = Cnt $pp 'DisplayAlert('; e = 0 },
-    @{ n = 'cs Application.Current reads intact'; v = Cnt $pp 'Application.Current.MainPage'; e = 3 }
+    @{ n = 'cs MainPage reads gone (H20 override)'; v = Cnt $pp 'Application.Current.MainPage'; e = 0 },
+    @{ n = 'csproj Service pin bumped'; v = Cnt $pc '<PackageReference Include="Xamarin.AndroidX.Lifecycle.Service" Version="2.11.0.1" />'; e = 1 },
+    @{ n = 'csproj old Service pin gone'; v = Cnt $pc 'Lifecycle.Service" Version="2.8.7.3"'; e = 0 }
 )
 foreach ($c in $checks) { '{0,-32} got={1} want={2} {3}' -f $c.n, $c.v, $c.e, $(if ($c.v -eq $c.e) { 'OK' } else { 'FAIL' }) }
 
