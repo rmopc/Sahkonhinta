@@ -99,32 +99,12 @@ namespace Sahkonhinta_App.Droid
             // Task-based flow for the same one permission. Stage 1's diagnostic page already read
             // the grant through Permissions.CheckStatusAsync<Permissions.PostNotifications>(), so
             // the OS-side state is known to agree with this flow.
-<<<<<<< HEAD
             // CA1416 (build 2026-12-19): the analyzer only recognizes OperatingSystem /
             // RuntimeInformation version guards, not Build.VERSION.SdkInt comparisons, so the
             // legacy early-return form ("below Tiramisu = API 33, return") was flagged as a
             // call site reachable on minSdk 31. Rewritten as the OperatingSystem gate the
             // analyzer understands - same condition, same behavior, API 33+ only as before.
             if (OperatingSystem.IsAndroidVersionAtLeast(33))
-=======
-            // CA1416: the platform-compatibility analyzer only recognises
-            // OperatingSystem.IsAndroidVersionAtLeast as a runtime version guard - it
-            // does not understand a hand-written Build.VERSION.SdkInt check - so the
-            // guard is written in the form the analyzer can follow. Identical
-            // semantics: Tiramisu is API 33, POST_NOTIFICATIONS only exists from 33
-            // on, and below that the request is skipped exactly as before.
-            // The level is the int literal 33, NOT BuildVersionCodes.Tiramisu: the
-            // .NET 9 guard takes an int and an enum constant does not convert
-            // implicitly (CS1503 in the fb2196e build). The literal is the form the
-            // CA1416 docs and the MAUI sources themselves use
-            // (IsAndroidVersionAtLeast(24)/(29)), so analyzer recognition is not in
-            // doubt - a (int) cast would compile but its constant-folding by the
-            // analyzer is unverified (IMPLEMENTATION.md H24 addendum).
-            if (!OperatingSystem.IsAndroidVersionAtLeast(33)) // BuildVersionCodes.Tiramisu
-                return;
-
-            if (CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Permission.Granted)
->>>>>>> 8d7c980ab5439eda03c88779f43dd9d93ac02a51
             {
                 if (CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Permission.Granted)
                 {
