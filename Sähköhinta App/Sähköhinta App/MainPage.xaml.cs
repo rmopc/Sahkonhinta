@@ -273,11 +273,16 @@ namespace Sahkonhinta_App
             }
         }
 
-        private void reloadButton_Clicked(object sender, EventArgs e)
+        private async void reloadButton_Clicked(object sender, EventArgs e)
         {
             priceFieldNow.Text = "Päivitetään...";
             //priceFieldToday.Text = "";
-            FetchJsonDataAsync(forceRefresh: true);
+            // Awaited, not fire-and-forget: the un-awaited call was CS4014. Identical fix to the
+            // MAUI copy (2026-12-19), applied under the user-approved legacy-edit exception.
+            // Safe as `async void` because this is a Button.Clicked handler (this file already
+            // has two) and FetchJsonDataAsync has its own try/catch, so no exception can escape
+            // to the sync context.
+            await FetchJsonDataAsync(forceRefresh: true);
         }
 
         private Task Wait()

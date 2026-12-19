@@ -24,6 +24,23 @@
     <NuGetPackageImportStamp>
     </NuGetPackageImportStamp>
   </PropertyGroup>
+  <!-- 2026-12-19 warning cleanup, under the user-approved exception to ground rules 5-6
+       (suppression/source fixes only; the package pins below stay exactly as they are).
+       NU1608 x2: Xamarin.Forms 5.0.0.2515's MonoAndroid v13.0 graph constrains
+       Xamarin.AndroidX.Lifecycle.LiveData to [2.3.1.1, 2.4.0) and Xamarin.AndroidX.Core to
+       [1.6.0.1, 1.7.0.2], but this project deliberately pins 2.6.2.3 / 1.12.0.3 (the 2023-era
+       AndroidX bumps). The conflict is intrinsic to the pins, so it cannot be resolved without
+       moving them - which ground rule 6 forbids. VS's in-process restore honours the
+       project-level NoWarn property (verified against NuGet.SolutionRestoreManager's
+       project-property list in VS 17.14).
+       MSB3277: Microsoft.CSharp 2.0.5.0 (the MonoAndroid v1.0 targeting-pack facade this
+       project resolves) vs 4.0.0.0 (the netstandard2.0 shared-project DLL built from the
+       Microsoft.CSharp 4.7.0 package). NoWarn does not cover MSB#### codes;
+       MSBuildWarningsAsMessages is the engine-level lever (Microsoft.Build). -->
+  <PropertyGroup>
+    <NoWarn>NU1608</NoWarn>
+    <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
+  </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <DebugSymbols>true</DebugSymbols>
     <DebugType>portable</DebugType>
